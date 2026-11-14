@@ -1,0 +1,1 @@
+# firmware — ESP32 sensor node + ESP32-CAM

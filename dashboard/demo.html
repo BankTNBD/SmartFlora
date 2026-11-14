@@ -1,0 +1,500 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>SmartFlora DEMO</title>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"}}</script>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+Thai:wght@400;600;700&display=swap" rel="stylesheet">
+<style>
+/* White greenhouse theme */
+:root{
+  --bg:#f6f8f8; --surface:rgba(255,255,255,.92); --text:#1f2a2e; --muted:#6b7a80; --accent:#3f8a5a; --accent-2:#d49f3e;
+  --danger:#c46849; --border:#dfe6e8; --radius:18px; --shadow:0 8px 24px rgba(120,70,40,.14);
+  --font:'Noto Sans Thai','Avenir Next','Segoe UI',system-ui,sans-serif; --head:var(--font);
+  --bgimg:linear-gradient(180deg,#e8f1f6 0,#f6f8f8 420px); --blur:none;
+}
+.stage{position:relative;height:min(62vh,520px);border-radius:var(--radius);overflow:hidden;border:1px solid var(--border);box-shadow:var(--shadow);touch-action:none}
+.stage canvas{display:block;width:100%;height:100%}
+.stage .ov{position:absolute;left:12px;top:12px;display:flex;gap:6px;flex-wrap:wrap}
+.stage .cap{position:absolute;left:12px;bottom:10px;font-size:.8rem;background:var(--surface);color:var(--text);border:1px solid var(--border);padding:4px 10px;border-radius:99px}
+.stage .hint{position:absolute;right:12px;bottom:10px;font-size:.75rem;color:var(--muted)}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);background-image:var(--bgimg);background-attachment:fixed;color:var(--text);font-family:var(--font);line-height:1.5;transition:background .3s,color .3s}
+h1,h2,h3{font-family:var(--head);margin:0}
+.wrap{max-width:1080px;margin:0 auto;padding:0 16px 64px}
+header.top{position:sticky;top:0;z-index:5;background:var(--bg);background-image:var(--bgimg);background-attachment:fixed;border-bottom:1px solid var(--border);backdrop-filter:var(--blur)}
+.bar{max-width:1080px;margin:0 auto;padding:10px 16px;display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+.brand{font-family:var(--head);font-weight:700;font-size:1.25rem;color:var(--accent);margin-right:auto}
+.switch{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+.switch span{font-size:.8rem;color:var(--muted)}
+.chip{font:inherit;font-size:.85rem;padding:6px 12px;border:1px solid var(--border);background:var(--surface);color:var(--text);border-radius:calc(var(--radius) * .7);cursor:pointer;backdrop-filter:var(--blur)}
+.chip[aria-pressed="true"]{background:var(--accent);color:var(--bg);border-color:var(--accent)}
+.chip .hd{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:6px;background:var(--accent);box-shadow:0 0 0 1.5px var(--surface)}
+.chip .hd.warn{background:var(--accent-2)} .chip .hd.bad{background:var(--danger)}
+.btn:disabled{opacity:.4;cursor:not-allowed}
+.chip:focus-visible,button:focus-visible,select:focus-visible{outline:2px solid var(--accent-2);outline-offset:2px}
+.hero{padding:44px 0 20px}
+.hero h1{font-size:clamp(2rem,6vw,3.2rem);line-height:1.1}
+.hero p{color:var(--muted);max-width:60ch;font-size:1.05rem}
+.meta{font-size:.9rem;color:var(--muted)}
+section{margin-top:36px}
+section>h2{font-size:1.4rem;margin-bottom:14px}
+section>h2::before{content:"";display:inline-block;width:10px;height:10px;background:var(--accent);margin-right:10px;border-radius:calc(var(--radius) * .3)}
+.card{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:16px;box-shadow:var(--shadow);backdrop-filter:var(--blur)}
+.grid{display:grid;gap:14px;grid-template-columns:repeat(auto-fit,minmax(210px,1fr))}
+.tile .label{font-size:.8rem;color:var(--muted);text-transform:uppercase;letter-spacing:.05em}
+.tile .val{font-size:2rem;font-weight:700;font-family:var(--head);margin:2px 0}
+.tile .val small{font-size:.9rem;color:var(--muted);font-weight:400}
+.tile canvas{width:100%;height:44px;display:block}
+.status{display:inline-block;font-size:.75rem;padding:2px 8px;border-radius:99px;border:1px solid var(--border)}
+.ok{color:var(--accent)} .warn{color:var(--accent-2)} .bad{color:var(--danger)}
+.controls{display:grid;gap:14px;grid-template-columns:repeat(auto-fit,minmax(260px,1fr))}
+.row{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin:8px 0}
+.btn{font:inherit;padding:8px 14px;border-radius:calc(var(--radius) * .7);border:1px solid var(--accent);background:transparent;color:var(--accent);cursor:pointer}
+.btn[aria-pressed="true"]{background:var(--accent);color:var(--bg)}
+select{font:inherit;padding:8px;border-radius:calc(var(--radius) * .5);border:1px solid var(--border);background:var(--surface);color:var(--text)}
+.dot{width:10px;height:10px;border-radius:50%;display:inline-block;background:var(--muted);margin-right:6px}
+.dot.on{background:var(--accent);box-shadow:0 0 8px var(--accent)}
+.flow{display:flex;gap:10px;align-items:stretch;flex-wrap:wrap}
+.flow .card{flex:1 1 150px;text-align:center}
+.flow .arrow{align-self:center;color:var(--accent);font-size:1.4rem}
+.cam{aspect-ratio:16/9;border-radius:calc(var(--radius) * .6);background:linear-gradient(135deg,#2c5a2f,#7fb069 50%,#2c5a2f);display:grid;place-items:center;font-size:3rem;position:relative;overflow:hidden}
+.cam::after{content:attr(data-cap);position:absolute;left:8px;bottom:6px;font-size:.7rem;color:#fff;background:rgba(0,0,0,.45);padding:2px 6px;border-radius:4px}
+table{width:100%;border-collapse:collapse;font-size:.92rem}
+th,td{text-align:left;padding:8px 10px;border-bottom:1px solid var(--border)}
+th{color:var(--muted);font-weight:600;font-size:.8rem;text-transform:uppercase;letter-spacing:.05em}
+.tags{display:flex;gap:8px;flex-wrap:wrap}
+.tags span{border:1px solid var(--accent);color:var(--accent);padding:4px 10px;border-radius:99px;font-size:.85rem}
+.log{font-family:ui-monospace,Menlo,monospace;font-size:.8rem;max-height:140px;overflow:auto;color:var(--muted)}
+@media (prefers-reduced-motion:no-preference){.card{transition:transform .15s}.card:hover{transform:translateY(-2px)}}
+.demo{font-size:.65rem;font-weight:700;letter-spacing:.08em;background:var(--accent-2);color:#fff;padding:2px 8px;border-radius:99px;vertical-align:middle;margin-left:6px}
+.nav{display:flex;gap:16px;font-size:.9rem}
+.nav a{color:var(--text);text-decoration:none}.nav a:hover{color:var(--accent)}
+.banner{background:#fff6e0;color:#7a5a12;text-align:center;font-size:.82rem;padding:6px 16px;border-bottom:1px solid #f0dfb0}
+.alerts{margin-top:8px;display:grid;gap:6px}
+.alert{font-size:.9rem;padding:8px 12px;border-radius:calc(var(--radius) * .5);border:1px solid var(--border);border-left:4px solid var(--accent)}
+.alert.warn{border-left-color:var(--accent-2)}.alert.bad{border-left-color:var(--danger)}
+input{font:inherit;padding:8px;border-radius:calc(var(--radius) * .5);border:1px solid var(--border);background:var(--surface);color:var(--text);width:11rem}
+.foot{text-align:center;color:var(--muted);font-size:.8rem;padding:24px 16px 40px}
+html{scroll-behavior:smooth;scroll-padding-top:70px}
+@media (max-width:640px){.nav{display:none}}
+</style>
+</head>
+<body>
+<header class="top"><div class="bar">
+  <div class="brand">🌱 SmartFlora <span class="demo">DEMO</span></div>
+  <nav class="nav" aria-label="Sections">
+    <a href="#overview" data-i18n="nav_overview"></a>
+    <a href="#farm3d" data-i18n="nav_3d"></a>
+    <a href="#detail" data-i18n="nav_detail"></a>
+  </nav>
+  <div class="switch" role="group" aria-label="Language">
+    <button class="chip" data-lang="th" aria-pressed="true">ไทย</button>
+    <button class="chip" data-lang="en" aria-pressed="false">EN</button>
+  </div>
+</div></header>
+<div class="banner" data-i18n="demo_banner"></div>
+
+<main class="wrap">
+  <div class="hero">
+    <h1 data-i18n="hero_title"></h1>
+    <p data-i18n="hero_desc"></p>
+  </div>
+
+  <section id="overview">
+    <h2 data-i18n="ov_title"></h2>
+    <div class="grid" id="kpis"></div>
+    <div class="card" style="margin-top:14px">
+      <b data-i18n="alerts_title"></b>
+      <div id="alerts" class="alerts" aria-live="polite"></div>
+    </div>
+  </section>
+
+  <section id="farm3d">
+    <h2 data-i18n="d3_title"></h2>
+    <div class="stage" id="stage">
+      <div class="ov" id="tod" role="group" aria-label="Time of day">
+        <button class="chip" data-tod="morning" data-i18n="tod_morning"></button>
+        <button class="chip" data-tod="golden" data-i18n="tod_golden" aria-pressed="true"></button>
+        <button class="chip" data-tod="dusk" data-i18n="tod_dusk"></button>
+      </div>
+      <div class="cap" id="cap"></div>
+      <div class="hint" data-i18n="d3_hint"></div>
+    </div>
+  </section>
+
+  <section id="detail">
+    <h2 data-i18n="detail_title"></h2>
+    <div class="row" style="margin-bottom:12px">
+      <div class="switch" id="houses" role="group" aria-label="Greenhouses"></div>
+      <span><button class="btn" id="addH" data-i18n="add"></button> <button class="btn" id="delH" data-i18n="remove"></button></span>
+    </div>
+    <div class="row" style="margin-bottom:14px">
+      <label><span data-i18n="name"></span> <input id="nameIn" maxlength="24"></label>
+      <label><span data-i18n="crop"></span> <select id="species"></select></label>
+      <span id="health" class="status"></span>
+    </div>
+    <div class="grid" id="tiles"></div>
+    <div class="row" style="margin-top:6px"><span></span><button class="btn" id="csv" data-i18n="export"></button></div>
+  </section>
+
+  <section>
+    <h2 data-i18n="ctl_title"></h2>
+    <div class="controls">
+      <div class="card">
+        <div class="row"><b data-i18n="mode"></b><button class="btn" id="auto" aria-pressed="true"></button></div>
+        <div class="row"><span><span class="dot" id="pdot"></span><span data-i18n="pump"></span></span><button class="btn" id="pump" aria-pressed="false"></button></div>
+        <div class="row"><span><span class="dot" id="fdot"></span><span data-i18n="fan"></span></span><button class="btn" id="fan" aria-pressed="false"></button></div>
+        <p class="meta" style="margin:8px 0 0" data-i18n="auto_hint"></p>
+      </div>
+      <div class="card"><div class="cam" id="cam">🪴</div></div>
+      <div class="card"><b data-i18n="log_title"></b><div class="log" id="log"></div></div>
+    </div>
+  </section>
+</main>
+<footer class="foot"><span data-i18n="foot"></span></footer>
+
+<script>
+// ---------- i18n (Thai default) ----------
+const I18N={
+th:{
+  nav_overview:"ภาพรวม",nav_3d:"โรงเรือน 3 มิติ",nav_detail:"รายละเอียด",
+  demo_banner:"โหมดสาธิต (DEMO) — ข้อมูลเซนเซอร์ทั้งหมดเป็นค่าจำลอง ไม่ได้เชื่อมต่ออุปกรณ์จริง",
+  hero_title:"ระบบดูแลโรงเรือนอัจฉริยะสำหรับเกษตรกร",
+  hero_desc:"SmartFlora ติดตามและควบคุมความชื้นดิน แสง อุณหภูมิ และความชื้นอากาศของพืชแต่ละชนิด เพื่อให้เกษตรกรมีข้อมูลตัวเลขไว้ตัดสินใจ แทนการคาดเดา",
+  ov_title:"ภาพรวมฟาร์ม",k_houses:"โรงเรือนทั้งหมด",k_alerts:"การแจ้งเตือนที่ยังไม่แก้ไข",k_soil:"ความชื้นดินเฉลี่ย",k_pumps:"ปั๊มน้ำที่กำลังทำงาน",
+  alerts_title:"การแจ้งเตือน",alerts_none:"ทุกอย่างปกติ ไม่มีการแจ้งเตือน",
+  al_low:"ต่ำเกินไป",al_high:"สูงเกินไป",al_range:"ช่วงที่เหมาะสม",
+  d3_title:"โรงเรือน 3 มิติ",tod_morning:"เช้า",tod_golden:"ยามเย็น",tod_dusk:"พลบค่ำ",d3_hint:"ลากเพื่อหมุน · เลื่อนเพื่อซูม · คลิกโรงเรือนเพื่อเลือก",
+  detail_title:"รายละเอียดโรงเรือน",add:"+ เพิ่มโรงเรือน",remove:"ลบโรงเรือน",name:"ชื่อ",crop:"พืช",house:"โรงเรือน",
+  health_ok:"ปกติ",health_n:"{n} ค่าผิดปกติ",
+  m_soil:"ความชื้นดิน",m_temp:"อุณหภูมิอากาศ",m_hum:"ความชื้นอากาศ",m_lux:"ความเข้มแสง",
+  st_ok:"อยู่ในช่วง",st_low:"ต่ำ",st_high:"สูง",optimal:"ช่วงที่เหมาะสม",export:"ส่งออก CSV",
+  ctl_title:"การควบคุมและกล้อง",mode:"โหมด",auto:"อัตโนมัติ",manual:"ด้วยตนเอง",pump:"ปั๊มน้ำ",fan:"พัดลมระบายอากาศ",on:"เปิด",off:"ปิด",
+  auto_hint:"อัตโนมัติ: ปั๊มทำงานเมื่อดินแห้งกว่าช่วงที่เหมาะสม และพัดลมทำงานเมื่ออากาศร้อนหรือชื้นเกินไป",
+  cam_cap:"ESP32-CAM · ภาพจำลอง",log_title:"บันทึกเหตุการณ์",
+  sp_Tomato:"มะเขือเทศ",sp_Basil:"โหระพา",sp_Lettuce:"ผักกาดหอม","sp_Chili pepper":"พริก",
+  l_online:"ระบบพร้อมใช้งาน — {n} โรงเรือน",l_added:"{h}: เพิ่มโรงเรือนแล้ว",l_removed:"{h}: ลบโรงเรือนแล้ว",l_species:"{h}: เปลี่ยนพืชเป็น {sp}",
+  l_auto:"{h}: โหมดอัตโนมัติ{s}",l_pump_auto:"{h}: ปั๊มน้ำ{s} (อัตโนมัติ)",l_fan_auto:"{h}: พัดลม{s} (อัตโนมัติ)",l_pump_man:"{h}: ปั๊มน้ำ{s} (ด้วยตนเอง)",l_fan_man:"{h}: พัดลม{s} (ด้วยตนเอง)",
+  cap_water:"กำลังรดน้ำ",cap_fan:"พัดลมเปิด",cap_soil:"ความชื้นดิน",
+  foot:"SmartFlora · กลุ่ม Minion Split · เวอร์ชันสาธิต (ข้อมูลจำลอง)",csv_time:"เวลา"
+},
+en:{
+  nav_overview:"Overview",nav_3d:"3D view",nav_detail:"Details",
+  demo_banner:"DEMO mode — all sensor data is simulated; no real devices are connected",
+  hero_title:"Smart greenhouse care for growers",
+  hero_desc:"SmartFlora monitors and controls soil moisture, light, temperature and air humidity for each plant species, giving growers numbers to decide with instead of guesswork.",
+  ov_title:"Farm overview",k_houses:"Greenhouses",k_alerts:"Active alerts",k_soil:"Avg. soil moisture",k_pumps:"Pumps running",
+  alerts_title:"Alerts",alerts_none:"All good — no active alerts",
+  al_low:"too low",al_high:"too high",al_range:"optimal",
+  d3_title:"3D greenhouse",tod_morning:"Morning",tod_golden:"Golden hour",tod_dusk:"Dusk",d3_hint:"Drag to orbit · scroll to zoom · click a greenhouse to select",
+  detail_title:"Greenhouse details",add:"+ Add greenhouse",remove:"Remove",name:"Name",crop:"Crop",house:"Greenhouse",
+  health_ok:"Healthy",health_n:"{n} out of range",
+  m_soil:"Soil moisture",m_temp:"Air temperature",m_hum:"Air humidity",m_lux:"Light intensity",
+  st_ok:"in range",st_low:"low",st_high:"high",optimal:"Optimal",export:"Export CSV",
+  ctl_title:"Controls & camera",mode:"Mode",auto:"Auto",manual:"Manual",pump:"Water pump",fan:"Ventilation fan",on:"On",off:"Off",
+  auto_hint:"Auto: the pump runs when soil is drier than the optimal range; the fan runs when air is too hot or humid.",
+  cam_cap:"ESP32-CAM · simulated image",log_title:"Event log",
+  sp_Tomato:"Tomato",sp_Basil:"Basil",sp_Lettuce:"Lettuce","sp_Chili pepper":"Chili pepper",
+  l_online:"System online — {n} greenhouses",l_added:"{h}: added",l_removed:"{h}: removed",l_species:"{h}: crop changed to {sp}",
+  l_auto:"{h}: auto mode {s}",l_pump_auto:"{h}: pump {s} (auto)",l_fan_auto:"{h}: fan {s} (auto)",l_pump_man:"{h}: pump {s} (manual)",l_fan_man:"{h}: fan {s} (manual)",
+  cap_water:"watering",cap_fan:"fan on",cap_soil:"soil",
+  foot:"SmartFlora · Group Minion Split · demo version (simulated data)",csv_time:"time"
+}};
+let lang='th';
+const t=(k,p)=>{let s=(I18N[lang][k]??k);if(p)for(const x in p)s=s.replace('{'+x+'}',p[x]);return s};
+const locale=()=>lang==='th'?'th-TH':'en-GB';
+
+// ---------- data ----------
+const species={
+  "Tomato":{soil:[55,75],temp:[20,30],hum:[55,75],lux:[15000,40000]},
+  "Basil":{soil:[50,70],temp:[18,28],hum:[40,65],lux:[10000,30000]},
+  "Lettuce":{soil:[60,80],temp:[15,22],hum:[50,70],lux:[8000,20000]},
+  "Chili pepper":{soil:[45,65],temp:[22,32],hum:[50,70],lux:[15000,40000]}
+};
+const metrics=[
+  {k:"soil",unit:"%",start:60},{k:"temp",unit:"°C",start:26},{k:"hum",unit:"%",start:60},{k:"lux",unit:"lx",start:22000}
+];
+const N=40, MAX_HOUSES=6, LETTERS="ABCDEF", STORE='sf-demo-v1';
+const emit=n=>window.dispatchEvent(new Event(n));
+const $=id=>document.getElementById(id);
+const spName=s=>t('sp_'+s);
+
+const houses=[]; let curI=0;
+function newHouse(sp,letter,label='',auto=true){
+  letter=letter||[...LETTERS].find(l=>!houses.some(h=>h.letter===l));
+  const state={},hist={};
+  metrics.forEach(m=>{const v=m.start*(.9+Math.random()*.2);state[m.k]=v;hist[m.k]=Array(N).fill(v)});
+  return {letter,label,species:sp,state,hist,auto,pump:false,fan:false};
+}
+const cur=()=>houses[curI];
+const dispName=h=>h.label||`${t('house')} ${h.letter}`;
+const level=(h,m,v)=>{const r=species[h.species][m.k];return v<r[0]?"low":v>r[1]?"high":"ok"};
+const bad=h=>metrics.filter(m=>level(h,m,h.state[m.k])!=="ok").length;
+const fmt=(m,v)=>m.k==="lux"?Math.round(v).toLocaleString(locale()):v.toFixed(1);
+
+// ---------- persistence (config only; readings are re-simulated) ----------
+function save(){try{localStorage.setItem(STORE,JSON.stringify({lang,curI,houses:houses.map(h=>({letter:h.letter,label:h.label,species:h.species,auto:h.auto}))}))}catch(e){}}
+function load(){try{const d=JSON.parse(localStorage.getItem(STORE)||'null');if(!d)return false;
+  if(d.lang==='th'||d.lang==='en')lang=d.lang;
+  const hs=(d.houses||[]).filter(h=>species[h.species]&&LETTERS.includes(h.letter)).slice(0,MAX_HOUSES);
+  if(!hs.length)return false;
+  hs.forEach(h=>houses.push(newHouse(h.species,h.letter,String(h.label||'').slice(0,24),h.auto!==false)));
+  curI=Math.min(Math.max(+d.curI||0,0),houses.length-1);return true}catch(e){return false}}
+
+// ---------- event log (stored as keys so it re-translates) ----------
+const logs=[];
+function log(key,o={}){logs.unshift({ts:new Date(),key,...o});if(logs.length>30)logs.pop();renderLog()}
+function renderLog(){
+  $('log').innerHTML=logs.map(e=>`<div>${e.ts.toLocaleTimeString(locale())} ${t(e.key,{h:e.h?dispName(e.h):'',sp:e.sp?spName(e.sp):'',s:e.s===undefined?'':t(e.s?'on':'off'),n:e.n})}</div>`).join('');
+}
+
+// ---------- rendering ----------
+const sel=$('species');
+function applyStatic(){
+  document.documentElement.lang=lang;document.title='SmartFlora DEMO';
+  document.querySelectorAll('[data-i18n]').forEach(e=>e.textContent=t(e.dataset.i18n));
+  document.querySelectorAll('[data-lang]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.lang===lang));
+  sel.innerHTML=Object.keys(species).map(s=>`<option value="${s}">${spName(s)}</option>`).join('');
+  $('tiles').innerHTML=metrics.map(m=>`<div class="card tile"><div class="label">${t('m_'+m.k)}</div><div class="val" id="v-${m.k}"></div><div class="status" id="s-${m.k}"></div> <span class="meta" id="r-${m.k}"></span><canvas id="c-${m.k}" width="400" height="44"></canvas></div>`).join('');
+  $('cam').dataset.cap=t('cam_cap');
+}
+function renderBar(){
+  $('houses').innerHTML=houses.map((h,i)=>{const b=bad(h);
+    return `<button class="chip" data-i="${i}" aria-pressed="${i===curI}"><span class="hd ${b===0?'':b>1?'bad':'warn'}"></span>${esc(dispName(h))} · ${spName(h.species)}</button>`}).join('');
+  document.querySelectorAll('#houses .chip').forEach(c=>c.onclick=()=>select(+c.dataset.i));
+  $('addH').disabled=houses.length>=MAX_HOUSES;$('delH').disabled=houses.length<=1;
+}
+const esc=s=>s.replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+function css(v){return getComputedStyle(document.body).getPropertyValue(v).trim()}
+function draw(m){
+  const c=$('c-'+m.k),x=c.getContext('2d'),h=cur().hist[m.k];
+  x.clearRect(0,0,c.width,c.height);
+  const lo=Math.min(...h),hi=Math.max(...h)||1,span=(hi-lo)||1;
+  x.strokeStyle=css('--accent');x.lineWidth=2;x.beginPath();
+  h.forEach((v,i)=>{const px=i/(N-1)*c.width,py=c.height-4-((v-lo)/span)*(c.height-8);i?x.lineTo(px,py):x.moveTo(px,py)});
+  x.stroke();
+}
+function renderDetail(){
+  const h=cur();
+  metrics.forEach(m=>{
+    const v=h.state[m.k],l=level(h,m,v),r=species[h.species][m.k];
+    $('v-'+m.k).innerHTML=`${fmt(m,v)}<small> ${m.unit}</small>`;
+    const s=$('s-'+m.k);s.textContent=t('st_'+l);s.className="status "+(l==="ok"?"ok":"warn");
+    $('r-'+m.k).textContent=`${t('optimal')} ${r[0].toLocaleString(locale())}–${r[1].toLocaleString(locale())} ${m.unit}`;
+    draw(m);
+  });
+  const b=bad(h),hl=$('health');
+  hl.textContent=b===0?t('health_ok'):t('health_n',{n:b});hl.className="status "+(b===0?"ok":b>1?"bad":"warn");
+  if(document.activeElement!==$('nameIn')){$('nameIn').value=h.label;$('nameIn').placeholder=`${t('house')} ${h.letter}`}
+  if(sel.value!==h.species)sel.value=h.species;
+  const set=(id,on,dot)=>{const e=$(id);e.textContent=t(on?'on':'off');e.setAttribute('aria-pressed',on);e.disabled=h.auto;document.getElementById(dot).classList.toggle('on',on)};
+  set('pump',h.pump,'pdot');set('fan',h.fan,'fdot');
+  $('auto').setAttribute('aria-pressed',h.auto);$('auto').textContent=t(h.auto?'auto':'manual');
+}
+function renderOverview(){
+  const alerts=[];
+  houses.forEach(h=>metrics.forEach(m=>{const l=level(h,m,h.state[m.k]);if(l!=="ok"){const r=species[h.species][m.k];
+    alerts.push(`<div class="alert ${l==='low'?'warn':'bad'}"><b>${esc(dispName(h))}</b> · ${t('m_'+m.k)} ${t('al_'+l)} (${fmt(m,h.state[m.k])} ${m.unit}, ${t('al_range')} ${r[0].toLocaleString(locale())}–${r[1].toLocaleString(locale())})</div>`)}}));
+  const avg=houses.reduce((a,h)=>a+h.state.soil,0)/houses.length, pumps=houses.filter(h=>h.pump).length;
+  const k=(label,val,cls='')=>`<div class="card tile"><div class="label">${label}</div><div class="val ${cls}">${val}</div></div>`;
+  $('kpis').innerHTML=k(t('k_houses'),houses.length)+k(t('k_alerts'),alerts.length,alerts.length?'warn':'ok')+k(t('k_soil'),`${avg.toFixed(0)}<small> %</small>`)+k(t('k_pumps'),`${pumps}<small> / ${houses.length}</small>`);
+  $('alerts').innerHTML=alerts.length?alerts.join(''):`<div class="alert ok">${t('alerts_none')}</div>`;
+}
+function renderAll(){applyStatic();renderBar();renderDetail();renderOverview();renderLog()}
+function refresh(){renderBar();renderDetail();renderOverview()}
+
+// ---------- actions ----------
+function select(i){curI=i;save();refresh();emit('sf:select')}
+$('addH').onclick=()=>{if(houses.length>=MAX_HOUSES)return;
+  houses.push(newHouse(Object.keys(species)[houses.length%4]));curI=houses.length-1;log('l_added',{h:cur()});save();refresh();emit('sf:layout')};
+$('delH').onclick=()=>{if(houses.length<=1)return;const h=cur();houses.splice(curI,1);curI=Math.min(curI,houses.length-1);log('l_removed',{h});save();refresh();emit('sf:layout')};
+sel.onchange=()=>{const h=cur();h.species=sel.value;log('l_species',{h,sp:h.species});save();refresh();emit('sf:layout')};
+$('nameIn').onchange=e=>{const h=cur();h.label=e.target.value.trim().slice(0,24);save();refresh();emit('sf:layout')};
+$('auto').onclick=()=>{const h=cur();h.auto=!h.auto;log('l_auto',{h,s:h.auto});save();refresh()};
+['pump','fan'].forEach(k=>$(k).onclick=()=>{const h=cur();if(h.auto)return;h[k]=!h[k];log('l_'+k+'_man',{h,s:h[k]});refresh()});
+document.querySelectorAll('[data-lang]').forEach(b=>b.onclick=()=>{lang=b.dataset.lang;save();renderAll();emit('sf:layout')});
+$('csv').onclick=()=>{
+  const h=cur(),now=Date.now(),rows=[[t('csv_time'),...metrics.map(m=>`${t('m_'+m.k)} (${m.unit})`)].join(',')];
+  for(let i=0;i<N;i++)rows.push([new Date(now-(N-1-i)*1500).toISOString(),...metrics.map(m=>h.hist[m.k][i].toFixed(2))].join(','));
+  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob(['﻿'+rows.join('\n')],{type:'text/csv;charset=utf-8'}));
+  a.download=`smartflora-${h.letter}.csv`;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)};
+
+// ---------- simulation ----------
+function tickHouse(h){
+  const r=species[h.species],s=h.state;
+  if(h.auto){
+    const p=s.soil<r.soil[0]+5, f=s.temp>r.temp[1]-1||s.hum>r.hum[1]-3;
+    if(p!==h.pump)log('l_pump_auto',{h,s:p});
+    if(f!==h.fan)log('l_fan_auto',{h,s:f});
+    h.pump=p;h.fan=f;
+  }
+  const n=()=>Math.random()-.5;
+  s.soil=Math.max(0,Math.min(100,s.soil+(h.pump?3.5:-1.2)+n()));
+  s.temp=Math.max(10,Math.min(40,s.temp+(h.fan?-.5:.25)+n()*.6));
+  s.hum=Math.max(20,Math.min(95,s.hum+(h.fan?-1.5:.7)+(h.pump?.8:0)+n()));
+  s.lux=Math.max(0,Math.min(60000,s.lux+n()*3000));
+  metrics.forEach(m=>{h.hist[m.k].push(s[m.k]);h.hist[m.k].shift()});
+}
+
+// ---------- shared with the 3D scene ----------
+function caption(h){const b=bad(h);
+  return `${dispName(h)} · ${spName(h.species)} · ${t('cap_soil')} ${h.state.soil.toFixed(0)}% · ${b?t('health_n',{n:b}):t('health_ok')}${h.pump?' · '+t('cap_water'):''}${h.fan?' · '+t('cap_fan'):''}`}
+window.SF={houses,cur:()=>curI,select,bad,name:dispName,spName,caption};
+
+if(!load()){["Tomato","Basil","Lettuce"].forEach(sp=>houses.push(newHouse(sp)))}
+renderAll();log('l_online',{n:houses.length});
+setInterval(()=>{houses.forEach(tickHouse);refresh()},1500);
+</script>
+<script type="module">
+import * as THREE from 'three';
+import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
+const SF=window.SF, host=document.getElementById('stage'), cap=document.getElementById('cap');
+const renderer=new THREE.WebGLRenderer({antialias:true});
+renderer.setPixelRatio(Math.min(devicePixelRatio,2));
+renderer.shadowMap.enabled=true; renderer.shadowMap.type=THREE.PCFSoftShadowMap;
+host.prepend(renderer.domElement);
+const scene=new THREE.Scene();
+const camera=new THREE.PerspectiveCamera(40,1,.1,200);
+const controls=new OrbitControls(camera,renderer.domElement);
+Object.assign(controls,{enableDamping:true,dampingFactor:.07,maxPolarAngle:Math.PI/2.2,minDistance:3.5,maxDistance:60});
+
+// lighting: morning / golden hour / dusk
+const hemi=new THREE.HemisphereLight(),amb=new THREE.AmbientLight(),sun=new THREE.DirectionalLight(),fill=new THREE.DirectionalLight();
+sun.castShadow=true; sun.shadow.mapSize.set(2048,2048); Object.assign(sun.shadow.camera,{near:.5,far:60}); sun.shadow.normalBias=.025;
+scene.add(hemi,amb,sun,sun.target,fill,fill.target);
+const TOD={
+  morning:{bg:'#eaf2f8',hs:'#f0f8ff',hg:'#8fa18d',hi:.85,ac:'#e8f4f8',ai:.45,sp:[12,11,-5],sc:'#fffcf0',si:1.45,fp:[-6,7,8],fc:'#c2dfcc',fi:.5},
+  golden:{bg:'#eef2f2',hs:'#fff8ee',hg:'#94826b',hi:.85,ac:'#ffecd0',ai:.4,sp:[10,14,8],sc:'#fff2db',si:1.55,fp:[-8,6,-8],fc:'#e8b88d',fi:.65},
+  dusk:{bg:'#1c1e28',hs:'#363a4f',hg:'#2a221b',hi:.65,ac:'#302d3d',ai:.35,sp:[8,12,6],sc:'#9bb8e5',si:.5,fp:[-8,6,-8],fc:'#534e68',fi:.4}};
+let tod='golden', sunBase=1.55, built=[];
+function setTod(k){tod=k;const c=TOD[k];scene.background=new THREE.Color(c.bg);
+  hemi.color.set(c.hs);hemi.groundColor.set(c.hg);hemi.intensity=c.hi;amb.color.set(c.ac);amb.intensity=c.ai;
+  sun.position.set(...c.sp);sun.color.set(c.sc);sunBase=c.si;fill.position.set(...c.fp);fill.color.set(c.fc);fill.intensity=c.fi;
+  built.forEach(b=>b.lant.visible=k==='dusk');
+  document.querySelectorAll('[data-tod]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.tod===k));}
+document.querySelectorAll('[data-tod]').forEach(b=>b.onclick=()=>setTod(b.dataset.tod));
+
+// shared materials
+const matCache=new Map();
+const M=(c,r=.85)=>{const k=c+'/'+r;let m=matCache.get(k);if(!m){m=new THREE.MeshStandardMaterial({color:c,roughness:r});matCache.set(k,m)}return m};
+const mesh=(geo,mat,x=0,y=0,z=0)=>{const m=new THREE.Mesh(geo,mat);m.position.set(x,y,z);m.castShadow=m.receiveShadow=true;return m};
+const white=Object.assign(new THREE.MeshStandardMaterial({color:'#ffffff',roughness:.35}),{emissive:new THREE.Color('#ffffff'),emissiveIntensity:.35});
+const glass=new THREE.MeshPhysicalMaterial({color:'#dff1ff',transparent:true,opacity:.16,roughness:.05,side:THREE.DoubleSide,depthWrite:false});
+const goldMat=new THREE.MeshBasicMaterial({color:'#d49f3e',side:THREE.DoubleSide,transparent:true,opacity:.9});
+const dropMat=new THREE.MeshStandardMaterial({color:'#6ec1ff',emissive:'#2a7fc4',emissiveIntensity:.4,transparent:true,opacity:.85});
+const shadowFloor=new THREE.Mesh(new THREE.PlaneGeometry(200,200),new THREE.ShadowMaterial({opacity:.18}));
+shadowFloor.rotation.x=-Math.PI/2;shadowFloor.position.y=-.21;shadowFloor.receiveShadow=true;scene.add(shadowFloor);
+
+// procedural plants (leaf materials are per greenhouse so stress colour can be tinted per house)
+let ctx=null;
+function leaf(len,wid,col){let e=ctx.mats.get(col);if(!e){e={m:M(col,.7).clone(),base:new THREE.Color(col)};ctx.mats.set(col,e)}
+  const g=new THREE.SphereGeometry(1,10,8);g.scale(len,.05,wid);return new THREE.Mesh(g,e.m)}
+function rosette(group,count,len,wid,tilt,y,col,off=0){for(let i=0;i<count;i++){const p=new THREE.Group();p.rotation.y=off+i/count*Math.PI*2;
+  const l=leaf(len,wid,col);l.position.x=len*.9;l.rotation.z=tilt;l.castShadow=true;p.add(l);p.position.y=y;group.add(p)}}
+function stem(group,h){group.add(mesh(new THREE.CylinderGeometry(.03,.045,h,8),M('#5b7f3b'),0,h/2,0))}
+const PLANTS={
+  'Tomato':g=>{stem(g,.9);[.35,.55,.75,.9].forEach((y,i)=>rosette(g,4,.3,.13,.5,y,'#4f8f3a',i));
+    for(let i=0;i<5;i++){const a=i*1.3;g.add(mesh(new THREE.SphereGeometry(.09,12,10),M('#d8432f',.45),Math.cos(a)*.25,.45+i*.08,Math.sin(a)*.25))}},
+  'Basil':g=>{stem(g,.45);[.12,.25,.38].forEach((y,i)=>rosette(g,6,.25-.03*i,.17-.02*i,.35+.12*i,y,'#3f8f3a',i*.5))},
+  'Lettuce':g=>{[0,.07,.14].forEach((y,i)=>rosette(g,8,.32-.05*i,.2-.03*i,.18+.2*i,y+.02,['#8bc34a','#9ccc5a','#aed86b'][i],i*.4))},
+  'Chili pepper':g=>{stem(g,.8);[.3,.5,.7].forEach((y,i)=>rosette(g,4,.22,.08,.45,y,'#3f8a36',i));
+    for(let i=0;i<5;i++){const a=i*1.26,c=mesh(new THREE.ConeGeometry(.04,.22,8),M('#d62f1f',.4),Math.cos(a)*.18,.42+i*.06,Math.sin(a)*.18);c.rotation.x=Math.PI;g.add(c)}}
+};
+
+// one white greenhouse: slab, aluminium frame, glazed walls and gable roof, with 4 pots of the house's species
+const W=5.6,D=5.6,H=2.2,RH=3.4,hw=W/2,hd=D/2,SPACING=7.2;
+function makeHouse(h,index){
+  const g=new THREE.Group(), b={g,h,index,mats:null,plants:[],drops:[],scale:.9,disposables:[]};
+  g.userData.index=index; ctx={mats:new Map()}; b.mats=ctx.mats;
+  const bar=(x1,y1,z1,x2,y2,z2,t=.07)=>{const a=new THREE.Vector3(x1,y1,z1),c=new THREE.Vector3(x2,y2,z2);
+    const m=mesh(new THREE.BoxGeometry(t,t,a.distanceTo(c)),white);m.position.copy(a).add(c).multiplyScalar(.5);m.lookAt(c);g.add(m)};
+  const pane=(w,hh,x,y,z,ry=0)=>{const m=new THREE.Mesh(new THREE.PlaneGeometry(w,hh),glass);m.position.set(x,y,z);m.rotation.y=ry;g.add(m)};
+  g.add(mesh(new THREE.BoxGeometry(W+.5,.2,D+.5),M('#fafafa',.9),0,-.1,0));
+  for(let i=0;i<7;i++)for(let j=0;j<7;j++)if((i+j)%2===0)g.add(mesh(new THREE.BoxGeometry(.78,.012,.78),M('#e6e8e6',.9),-2.4+i*.8,.006,-2.4+j*.8));
+  [-hw,0,hw].forEach(x=>[-hd,-hd/3,hd/3,hd].forEach(z=>{if(x===0&&z!==-hd&&z!==hd)return;g.add(mesh(new THREE.BoxGeometry(.08,H,.08),white,x,H/2,z))}));
+  bar(-hw,H,-hd,-hw,H,hd);bar(hw,H,-hd,hw,H,hd);bar(0,RH,-hd,0,RH,hd,.09);
+  [-hd,-hd/3,hd/3,hd].forEach(z=>{bar(-hw,H,z,0,RH,z);bar(hw,H,z,0,RH,z);bar(-hw,H,z,hw,H,z,.05)});
+  bar(-hw,.9,-hd,-hw,.9,hd,.04);bar(hw,.9,-hd,hw,.9,hd,.04);
+  pane(D,H,-hw,H/2,0,Math.PI/2);pane(D,H,hw,H/2,0,Math.PI/2);pane(W,H,0,H/2,-hd);pane(W,H,0,H/2,hd);
+  [-hd,hd].forEach(z=>{const sh=new THREE.Shape();sh.moveTo(-hw,0);sh.lineTo(hw,0);sh.lineTo(0,RH-H);const m=new THREE.Mesh(new THREE.ShapeGeometry(sh),glass);m.position.set(0,H,z);g.add(m)});
+  const slope=Math.hypot(hw,RH-H),ang=Math.atan2(RH-H,hw);
+  [-1,1].forEach(sd=>{const m=new THREE.Mesh(new THREE.PlaneGeometry(slope,D),glass);m.rotation.order='YXZ';m.rotation.set(-Math.PI/2,0,-sd*ang);m.position.set(sd*hw/2,(H+RH)/2,0);g.add(m)});
+  bar(-.5,0,hd+.02,-.5,1.9,hd+.02,.06);bar(.5,0,hd+.02,.5,1.9,hd+.02,.06);bar(-.5,1.9,hd+.02,.5,1.9,hd+.02,.06);
+  // pots + plants
+  [[-.8,-.8],[.8,-.8],[-.8,.8],[.8,.8]].forEach(([x,z])=>{
+    const p=new THREE.Group();p.position.set(x,.1,z);
+    p.add(mesh(new THREE.CylinderGeometry(.55,.42,.65,24),M('#c46849',.8),0,.325,0));
+    const rim=mesh(new THREE.TorusGeometry(.56,.07,12,28),M('#c46849',.8),0,.63,0);rim.rotation.x=Math.PI/2;p.add(rim);
+    p.add(mesh(new THREE.CylinderGeometry(.51,.5,.1,20),M('#3d2719',.95),0,.58,0));
+    const plant=new THREE.Group();plant.position.y=.62;plant.rotation.y=Math.random()*6;PLANTS[h.species](plant);p.add(plant);
+    b.plants.push({plant,phase:Math.random()*6});g.add(p)});
+  // selection outline (square ring around the slab)
+  b.ring=new THREE.Mesh(new THREE.RingGeometry(4.45,4.7,4,1,Math.PI/4),goldMat);b.ring.rotation.x=-Math.PI/2;b.ring.position.y=-.18;g.add(b.ring);
+  // dusk lantern
+  b.lant=new THREE.Group();const pl=new THREE.PointLight('#ffa347',2.4,8,2);pl.position.set(-2.2,.9,-2.2);
+  b.lant.add(pl,mesh(new THREE.CylinderGeometry(.1,.14,.35,8),new THREE.MeshStandardMaterial({color:'#543c2c',emissive:'#ffa347',emissiveIntensity:.8}),-2.2,.25,-2.2));b.lant.visible=tod==='dusk';g.add(b.lant);
+  // label
+  const cv=document.createElement('canvas');cv.width=320;cv.height=72;const c=cv.getContext('2d');
+  c.fillStyle='rgba(255,255,255,.92)';c.beginPath();c.roundRect(2,2,316,68,34);c.fill();c.strokeStyle='#dfe6e8';c.stroke();
+  c.fillStyle='#1f2a2e';c.font='600 28px "Noto Sans Thai",system-ui,sans-serif';c.textAlign='center';c.textBaseline='middle';c.fillText(`${SF.name(h)} · ${SF.spName(h.species)}`,160,38,300);
+  const tex=new THREE.CanvasTexture(cv);tex.colorSpace=THREE.SRGBColorSpace;const spr=new THREE.Sprite(new THREE.SpriteMaterial({map:tex,depthWrite:false}));
+  spr.scale.set(2.4,.54,1);spr.position.y=RH+.7;g.add(spr);b.disposables.push(tex,spr.material);
+  // water drops (visible while this house's pump is on)
+  for(let i=0;i<8;i++){const d=new THREE.Mesh(new THREE.SphereGeometry(.035,8,6),dropMat);d.visible=false;d.userData.o=Math.random();d.userData.x=Math.sin(i*2.3)*.9;d.userData.z=Math.cos(i*1.7)*.9;g.add(d);b.drops.push(d)}
+  return b;
+}
+
+let lastCount=0;
+function fitCamera(cols,rows){
+  const f=Math.max(1,Math.max(cols,rows)*.75);
+  camera.position.set(7.2*f,5.2*f,8.8*f);controls.target.set(0,1,0);controls.update();
+}
+function rebuild(){
+  built.forEach(b=>{scene.remove(b.g);b.g.traverse(o=>{if(o.geometry)o.geometry.dispose()});b.mats.forEach(e=>e.m.dispose());b.disposables.forEach(d=>d.dispose())});
+  const n=SF.houses.length,cols=Math.min(n,3),rows=Math.ceil(n/cols);
+  built=SF.houses.map((h,i)=>{const b=makeHouse(h,i);b.g.position.set(((i%cols)-(cols-1)/2)*SPACING,0,(Math.floor(i/cols)-(rows-1)/2)*SPACING);scene.add(b.g);return b});
+  const ext=Math.max(cols,rows)*SPACING/2+4;
+  Object.assign(sun.shadow.camera,{left:-ext,right:ext,top:ext,bottom:-ext});sun.shadow.camera.updateProjectionMatrix();
+  if(n!==lastCount){fitCamera(cols,rows);lastCount=n}
+}
+setTod('golden');rebuild();
+window.addEventListener('sf:layout',rebuild);
+
+document.querySelectorAll('[data-tod]').forEach(b=>b.addEventListener('click',()=>built.forEach(x=>x.lant.visible=tod==='dusk')));
+// click a greenhouse to select it (ignore drags used for orbiting)
+const ray=new THREE.Raycaster(),ptr=new THREE.Vector2();let down=null;
+renderer.domElement.addEventListener('pointerdown',e=>down=[e.clientX,e.clientY]);
+renderer.domElement.addEventListener('pointerup',e=>{
+  if(!down||Math.hypot(e.clientX-down[0],e.clientY-down[1])>5)return;
+  const r=renderer.domElement.getBoundingClientRect();ptr.set((e.clientX-r.left)/r.width*2-1,-(e.clientY-r.top)/r.height*2+1);
+  ray.setFromCamera(ptr,camera);const hit=ray.intersectObjects(built.map(b=>b.g),true)[0];
+  if(!hit)return;let o=hit.object;while(o&&o.userData.index===undefined)o=o.parent;
+  if(o)SF.select(o.userData.index)});
+
+function resize(){const w=host.clientWidth,h=host.clientHeight;if(!w||!h)return;renderer.setSize(w,h,false);camera.aspect=w/h;camera.updateProjectionMatrix()}
+new ResizeObserver(resize).observe(host);resize();
+
+const tint=new THREE.Color('#c9b037'),clock=new THREE.Clock();let capT=0;
+function frame(){
+  requestAnimationFrame(frame);
+  if(document.hidden)return;
+  const dt=Math.min(clock.getDelta(),.1),t=clock.elapsedTime,ci=SF.cur(),ch=SF.houses[ci];
+  sun.intensity=sunBase*(tod==='dusk'?1:.75+.5*Math.min(1,ch.state.lux/40000));
+  for(const b of built){
+    const h=b.h,nb=SF.bad(h),sel=b.index===ci;
+    b.scale+=(.6+.5*Math.min(1,h.state.soil/80)-b.scale)*Math.min(1,dt*2);
+    b.plants.forEach(p=>{p.plant.scale.setScalar(b.scale);p.plant.rotation.z=Math.sin(t*(h.fan?6:1.2)+p.phase)*(h.fan?.06:.015)});
+    b.mats.forEach(e=>e.m.color.copy(e.base).lerp(tint,Math.min(1,nb*.3)));
+    b.ring.visible=sel;
+    b.drops.forEach(d=>{d.visible=h.pump;if(!h.pump)return;d.userData.o=(d.userData.o+dt*.9)%1;d.position.set(d.userData.x,2.4-d.userData.o*1.7,d.userData.z)});
+  }
+  capT+=dt;if(capT>.4){capT=0;cap.textContent=SF.caption(ch)}
+  controls.update();renderer.render(scene,camera);
+}
+frame();
+</script>
+</body>
+</html>
