@@ -1,0 +1,1 @@
+# contracts - messages schema and JSON

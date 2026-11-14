@@ -1,0 +1,2 @@
+# docs/results — ผลทดสอบและ metric
+
