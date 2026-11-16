@@ -1,0 +1,62 @@
+[
+  {
+    "id": "5b0f3c1e-8a41-4d6e-9c0a-2f6d7e1a4b01",
+    "type": "telemetry",
+    "ts": "2026-11-15T03:20:00Z",
+    "payload": {
+      "greenhouse_id": "gh-a",
+      "node_id": "node-a4cf12b07e10",
+      "readings": {
+        "soil_moisture_pct": 48.2,
+        "soil_moisture_raw": 1820,
+        "soil_temp_c": 24.6,
+        "air_temp_c": 27.5,
+        "air_humidity_pct": 61.0,
+        "light_lux": 22400
+      },
+      "faults": []
+    }
+  },
+  {
+    "id": "0c9e7a52-31d8-4f27-b6a4-8e5d1c3f9a02",
+    "type": "telemetry",
+    "ts": "2026-11-15T03:20:30Z",
+    "payload": {
+      "greenhouse_id": "gh-a",
+      "node_id": "node-a4cf12b07e10",
+      "readings": {
+        "soil_moisture_pct": 48.0,
+        "soil_moisture_raw": 1828,
+        "soil_temp_c": 24.6,
+        "air_temp_c": null,
+        "air_humidity_pct": null,
+        "light_lux": 22350
+      },
+      "faults": [{ "sensor": "dht22", "code": "crc_error" }]
+    }
+  },
+  {
+    "id": "e41d6b08-7c3a-4a95-8f12-b09a5d7c6e03",
+    "type": "node_status",
+    "ts": "2026-11-15T03:25:12Z",
+    "payload": { "greenhouse_id": "gh-a", "node_id": "node-a4cf12b07e10", "state": "offline" }
+  },
+  {
+    "id": "7a2b9d44-5e60-4c18-a3f7-1d8e0b6c2a04",
+    "type": "control_state",
+    "ts": "2026-11-15T03:21:05Z",
+    "payload": { "greenhouse_id": "gh-a", "mode": "manual", "pump": "on", "fan": "off" }
+  },
+  {
+    "id": "b83f1e60-2d9c-4b7a-90e5-6c4a8d1f3b05",
+    "type": "result",
+    "ts": "2026-11-15T03:21:05Z",
+    "payload": { "ref": "d19a4c7e-6b32-4e85-a1f0-3c7b9e2d5a11", "status": "applied" }
+  },
+  {
+    "id": "4f6c0d93-9a17-4e32-b8d4-2a5e7c1b8f06",
+    "type": "result",
+    "ts": "2026-11-15T03:22:40Z",
+    "payload": { "ref": "a52e8f10-4c7d-4396-b2a8-9d1f6e3c7b12", "status": "rejected", "error_code": "not_manual_mode" }
+  }
+]

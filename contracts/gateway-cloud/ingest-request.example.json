@@ -1,0 +1,34 @@
+{
+  "frames": [
+    {
+      "id": "5b0f3c1e-8a41-4d6e-9c0a-2f6d7e1a4b01",
+      "type": "telemetry",
+      "ts": "2026-11-15T03:20:00Z",
+      "payload": {
+        "greenhouse_id": "gh-a",
+        "node_id": "node-a4cf12b07e10",
+        "readings": {
+          "soil_moisture_pct": 48.2,
+          "soil_moisture_raw": 1820,
+          "soil_temp_c": 24.6,
+          "air_temp_c": 27.5,
+          "air_humidity_pct": 61.0,
+          "light_lux": 22400
+        },
+        "faults": []
+      }
+    },
+    {
+      "id": "7a2b9d44-5e60-4c18-a3f7-1d8e0b6c2a04",
+      "type": "control_state",
+      "ts": "2026-11-15T03:21:05Z",
+      "payload": { "greenhouse_id": "gh-a", "mode": "manual", "pump": "on", "fan": "off" }
+    },
+    {
+      "id": "b83f1e60-2d9c-4b7a-90e5-6c4a8d1f3b05",
+      "type": "result",
+      "ts": "2026-11-15T03:21:05Z",
+      "payload": { "ref": "d19a4c7e-6b32-4e85-a1f0-3c7b9e2d5a11", "status": "applied" }
+    }
+  ]
+}
