@@ -1,0 +1,12 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://smartflora.example/contracts/v1/gateway-cloud/ingest-request.schema.json",
+  "title": "Ingest request",
+  "description": "Gateway -> Cloud. HTTP POST /v1/gateways/{gateway_id}/ingest, Content-Type application/json, Authorization: Bearer <gateway token>. Frames are sent oldest first, from the gateway's persistent outbox; a batch of one is fine when latency matters. Answered by ingest-response.",
+  "type": "object",
+  "required": ["frames"],
+  "additionalProperties": false,
+  "properties": {
+    "frames": { "type": "array", "minItems": 1, "maxItems": 500, "items": { "$ref": "uplink-frame.schema.json" } }
+  }
+}

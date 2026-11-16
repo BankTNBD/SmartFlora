@@ -1,0 +1,17 @@
+[
+  {
+    "received_at": "2026-11-15T03:21:06Z",
+    "results": [
+      { "id": "5b0f3c1e-8a41-4d6e-9c0a-2f6d7e1a4b01", "status": "accepted" },
+      { "id": "7a2b9d44-5e60-4c18-a3f7-1d8e0b6c2a04", "status": "accepted" },
+      { "id": "b83f1e60-2d9c-4b7a-90e5-6c4a8d1f3b05", "status": "accepted" }
+    ]
+  },
+  {
+    "received_at": "2026-11-15T03:21:36Z",
+    "results": [
+      { "id": "5b0f3c1e-8a41-4d6e-9c0a-2f6d7e1a4b01", "status": "duplicate" },
+      { "id": "9e3d7b15-0c68-4a24-8f9b-4b2c6a1e5d21", "status": "rejected", "error_code": "unknown_greenhouse" }
+    ]
+  }
+]

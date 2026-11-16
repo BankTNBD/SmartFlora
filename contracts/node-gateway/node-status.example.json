@@ -1,0 +1,13 @@
+[
+  {
+    "node_id": "node-a4cf12b07e10",
+    "state": "online",
+    "fw_version": "0.3.1",
+    "uptime_s": 4,
+    "rssi_dbm": -61,
+    "free_heap_bytes": 187432,
+    "reset_reason": "power_on",
+    "sensors": { "ds18b20": "ok", "soil": "ok", "dht22": "ok", "bh1750": "ok" }
+  },
+  { "node_id": "node-a4cf12b07e10", "state": "offline" }
+]

@@ -1,1 +1,105 @@
-# contracts - messages schema and JSON
+# contracts — message schemas (JSON)
+
+## Layout
+
+One folder per connection, named `<source>-<destination>` after the arrow in the diagram. Anything shared lives in `common/`.
+
+```
+contracts/
+  README.md                       - index (this file)
+  common/
+    common.schema.json            - definitions shared by several connections (not a message)
+  node-gateway/                   - Sensor node → Gateway (MQTT)
+    node-telemetry.schema.json
+    node-telemetry.example.json
+    node-status.schema.json
+    node-status.example.json
+  gateway-cloud/                  - Gateway ↔ Cloud (HTTP + WebSocket)
+    uplink-frame.{schema,example}.json
+    downlink-frame.{schema,example}.json
+    ingest-request.{schema,example}.json
+    ingest-response.{schema,example}.json
+  <next connection>/              - add a new folder; existing ones stay untouched
+```
+
+Rules:
+- **Schema** = `<name>.schema.json`, **example** = `<name>.example.json`, in the same folder. An object is one example; an array is several. Every schema must have an example.
+- `$id` = `https://smartflora.example/contracts/v1/<folder>/<name>.schema.json`. Reference shared definitions with `"$ref": "../common/common.schema.json#/$defs/<name>"`, and a schema in the same folder with `"$ref": "<name>.schema.json"`.
+- A definition moves into `common/` as soon as two schemas use it.
+
+## Connection index
+
+| Folder | Diagram connection | Transport |
+|---|---|---|
+| [`node-gateway`](node-gateway) | Sensor node → Gateway | MQTT |
+| `camera-gateway` | ESP32-CAM → Gateway | HTTP |
+| [`gateway-cloud`](gateway-cloud) | Gateway ↔ Cloud | HTTP + WebSocket |
+| `cloud-ai` | AI ↔ Cloud | HTTP |
+| `cloud-dashboard` | Cloud ↔ Dashboard | HTTP + WebSocket |
+
+## node-gateway
+
+Transport is MQTT through Mosquitto on the gateway. Both topics use QoS 1.
+
+| Topic | Retained | Schema | Sent when |
+|---|---|---|---|
+| `smartflora/v1/{node_id}/telemetry` | no | [`node-telemetry`](node-gateway/node-telemetry.schema.json) | every sampling cycle |
+| `smartflora/v1/{node_id}/status` | yes | [`node-status`](node-gateway/node-status.schema.json) | on connect (`online`), and as the Last Will (`offline`) when the node drops |
+
+Sensor values (`readings`):
+
+| Field | Sensor | Unit |
+|---|---|---|
+| `soil_moisture_pct`, `soil_moisture_raw` | Capacitive Soil Moisture | % / 12-bit ADC |
+| `soil_temp_c` | DS18B20 | °C |
+| `air_temp_c`, `air_humidity_pct` | DHT22 | °C / % |
+| `light_lux` | BH1750 | lx |
+
+## gateway-cloud
+
+Two channels, each with one job. The gateway is the only side that opens connections (it sits behind a home/farm router), and both use `Authorization: Bearer <gateway token>`. `gateway_id` is `gw-<12 hex digits of the MAC address>`.
+
+| Channel | Direction | Carries | Schema |
+|---|---|---|---|
+| `POST /v1/gateways/{gateway_id}/ingest` | gateway → cloud | batches of uplink frames, acknowledged one by one | [`ingest-request`](gateway-cloud/ingest-request.schema.json) → [`ingest-response`](gateway-cloud/ingest-response.schema.json) |
+| `wss://…/v1/gateways/{gateway_id}/ws` | cloud → gateway | live commands and config, one JSON frame per message | [`downlink-frame`](gateway-cloud/downlink-frame.schema.json) |
+
+Everything the gateway says goes up through HTTP (one reliable path); the WebSocket exists so the cloud can push to the gateway without polling. Both directions use the same envelope: `{ id, type, ts, payload }`.
+
+**Uplink frames** ([`uplink-frame`](gateway-cloud/uplink-frame.schema.json)):
+
+| `type` | Meaning |
+|---|---|
+| `telemetry` | One node sample, with `greenhouse_id` added by the gateway. `boot`, `seq` and `uptime_s` are not forwarded. |
+| `node_status` | A node went `online` / `offline`. |
+| `control_state` | Mode, pump and fan of one greenhouse. Latest `ts` wins. |
+| `result` | Answer to a downlink frame: `applied`, or `rejected` with an `error_code`. |
+
+**Downlink frames** ([`downlink-frame`](gateway-cloud/downlink-frame.schema.json)):
+
+| `type` | Meaning |
+|---|---|
+| `command` | Switch the pump or fan. Manual mode only. Carries `expires_at` and is never replayed. |
+| `config` | A greenhouse's plant and mode. Sent for every greenhouse each time the WebSocket connects. |
+
+How it behaves:
+- **Store and forward.** The gateway writes every uplink frame to a persistent outbox with a fresh `id`, then sends from it. A frame leaves the outbox when the response says `accepted`, `duplicate` or `rejected`. Anything else (timeout, 5xx, 429) means resend the same batch with the same ids.
+- **Idempotent.** The cloud keys on `id`, so retries and replays after a gateway restart are harmless.
+- **Commands are live, config is state.** A `command` that arrives after `expires_at` is rejected as `expired`, so a stale "pump on" cannot fire after a reconnect. A `config` is safe to repeat, which is how a gateway that was offline catches up.
+- **A command with no `result` by its `expires_at` counts as timed out** on the cloud side.
+- **Unknown frame types** are answered `rejected / unsupported_type`. New types (tank level and TDS, camera images) are added to `uplink-frame` when their connections are designed, which means deploying the cloud before the gateway.
+- **Errors are keys, not text.** `error_code` is translated by the UI ([DESIGN.md §6](../docs/design/DESIGN.md)).
+
+
+## Conventions for every connection
+
+- **Version lives in the topic/URL** (`smartflora/v1/…`, `/v1/…`), not in the payload. Adding a field means changing the schema and every side together; a change that breaks old consumers means `v2`.
+- **Closed schemas** (`additionalProperties: false`) to catch typos. Senders must not send fields outside the schema.
+- **Time** is RFC 3339 UTC and always ends in `Z`. A device without a synced clock omits `ts` and the gateway stamps the arrival time.
+- **A failed sensor reads `null`**, with the sensor and cause listed in `faults`. Never send `0` in its place.
+- **Units are part of the field name** (`_pct`, `_c`, `_lux`, `_s`), matching the table in [DESIGN.md §4.1](../docs/design/DESIGN.md).
+- **`node_id`** is `node-<12 hex digits of the MAC address>`.
+- **A node does not know which greenhouse it is in.** The `node_id` → greenhouse mapping is gateway configuration, so a module can move without reflashing firmware.
+- **De-duplication:** the gateway drops repeated messages (for example QoS 1 redelivery) by `(node_id, boot, seq)`. `boot` is a boot counter kept in NVS; `seq` increases by 1 per cycle and restarts at 0 after a boot.
+- **A node that dies silently:** `status` is retained and the node registers a Last Will (`{"node_id": …, "state": "offline"}`) when it connects, so the broker announces `offline` for it.
+- **Security (MQTT):** set ACLs so a node can publish only to its own `smartflora/v1/<node_id>/#`.
