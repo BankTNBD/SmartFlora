@@ -1,0 +1,33 @@
+[
+  {
+    "node_id": "node-a4cf12b07e10",
+    "boot": 7,
+    "seq": 1042,
+    "ts": "2026-11-15T03:20:00Z",
+    "uptime_s": 52080,
+    "readings": {
+      "soil_moisture_pct": 48.2,
+      "soil_moisture_raw": 1820,
+      "soil_temp_c": 24.6,
+      "air_temp_c": 27.5,
+      "air_humidity_pct": 61.0,
+      "light_lux": 22400
+    },
+    "faults": []
+  },
+  {
+    "node_id": "node-a4cf12b07e10",
+    "boot": 7,
+    "seq": 1043,
+    "uptime_s": 52110,
+    "readings": {
+      "soil_moisture_pct": 48.0,
+      "soil_moisture_raw": 1828,
+      "soil_temp_c": 24.6,
+      "air_temp_c": null,
+      "air_humidity_pct": null,
+      "light_lux": 22350
+    },
+    "faults": [{ "sensor": "dht22", "code": "crc_error" }]
+  }
+]

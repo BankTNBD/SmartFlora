@@ -1,0 +1,31 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://smartflora.example/contracts/v1/node-gateway/node-status.schema.json",
+  "title": "Sensor node status",
+  "description": "Sensor node -> Gateway. MQTT topic smartflora/v1/{node_id}/status, QoS 1, retained. Published as 'online' on connect and registered as the Last Will with state 'offline' (only node_id + state), so the broker announces a dead node.",
+  "type": "object",
+  "required": ["node_id", "state"],
+  "additionalProperties": false,
+  "properties": {
+    "node_id": { "$ref": "../common/common.schema.json#/$defs/nodeId" },
+    "state": { "enum": ["online", "offline"] },
+    "fw_version": { "type": "string", "examples": ["0.3.1"] },
+    "uptime_s": { "type": "integer", "minimum": 0 },
+    "rssi_dbm": { "type": "integer", "minimum": -127, "maximum": 0 },
+    "free_heap_bytes": { "type": "integer", "minimum": 0 },
+    "reset_reason": { "enum": ["power_on", "software", "watchdog", "brownout", "deep_sleep", "other"] },
+    "sensors": {
+      "description": "Result of the boot-time probe of each attached sensor.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "ds18b20": { "enum": ["ok", "fault", "absent"] },
+        "soil": { "enum": ["ok", "fault", "absent"] },
+        "dht22": { "enum": ["ok", "fault", "absent"] },
+        "bh1750": { "enum": ["ok", "fault", "absent"] }
+      }
+    }
+  },
+  "if": { "properties": { "state": { "const": "online" } } },
+  "then": { "required": ["fw_version", "uptime_s", "rssi_dbm", "reset_reason", "sensors"] }
+}

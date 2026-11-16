@@ -1,0 +1,18 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://smartflora.example/contracts/v1/node-gateway/node-telemetry.schema.json",
+  "title": "Sensor node telemetry",
+  "description": "Sensor node (ESP32) -> Gateway. MQTT topic smartflora/v1/{node_id}/telemetry, QoS 1, not retained. The node does not know its greenhouse; the gateway maps node_id -> greenhouse_id.",
+  "type": "object",
+  "required": ["node_id", "boot", "seq", "uptime_s", "readings", "faults"],
+  "additionalProperties": false,
+  "properties": {
+    "node_id": { "$ref": "../common/common.schema.json#/$defs/nodeId" },
+    "boot": { "description": "Boot counter kept in NVS. With seq it forms the de-duplication key (node_id, boot, seq).", "type": "integer", "minimum": 0 },
+    "seq": { "description": "Increments per sample, resets to 0 on boot.", "type": "integer", "minimum": 0 },
+    "ts": { "description": "Sample time. Omit when the node has no synced clock; the gateway then stamps arrival time.", "$ref": "../common/common.schema.json#/$defs/timestamp" },
+    "uptime_s": { "type": "integer", "minimum": 0 },
+    "readings": { "$ref": "../common/common.schema.json#/$defs/readings" },
+    "faults": { "$ref": "../common/common.schema.json#/$defs/faults" }
+  }
+}

@@ -1,0 +1,39 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://smartflora.example/contracts/v1/common/common.schema.json",
+  "title": "Shared definitions",
+  "description": "Building blocks referenced by the other schemas. Not a message itself.",
+  "$defs": {
+    "timestamp": {
+      "description": "RFC 3339 date-time in UTC (must end in Z). Never local time.",
+      "type": "string",
+      "format": "date-time",
+      "pattern": "Z$"
+    },
+    "nodeId": { "description": "ESP32 sensor node, from its MAC address.", "type": "string", "pattern": "^node-[0-9a-f]{12}$", "examples": ["node-a4cf12b07e10"] },
+    "readings": {
+      "description": "One sample of the four dashboard metrics plus soil temperature. A value is null when its sensor is listed in faults. Source sensor: soil_moisture -> Capacitive Soil Moisture, soil_temp -> DS18B20, air_* -> DHT22, light -> BH1750.",
+      "type": "object",
+      "required": ["soil_moisture_pct", "soil_temp_c", "air_temp_c", "air_humidity_pct", "light_lux"],
+      "additionalProperties": false,
+      "properties": {
+        "soil_moisture_pct": { "type": ["number", "null"], "minimum": 0, "maximum": 100 },
+        "soil_moisture_raw": { "description": "Raw 12-bit ADC count, kept for calibration.", "type": ["integer", "null"], "minimum": 0, "maximum": 4095 },
+        "soil_temp_c": { "type": ["number", "null"], "minimum": -55, "maximum": 125 },
+        "air_temp_c": { "type": ["number", "null"], "minimum": -40, "maximum": 80 },
+        "air_humidity_pct": { "type": ["number", "null"], "minimum": 0, "maximum": 100 },
+        "light_lux": { "type": ["number", "null"], "minimum": 0, "maximum": 131068 }
+      }
+    },
+    "fault": {
+      "type": "object",
+      "required": ["sensor", "code"],
+      "additionalProperties": false,
+      "properties": {
+        "sensor": { "enum": ["ds18b20", "soil", "dht22", "bh1750"] },
+        "code": { "enum": ["no_response", "crc_error", "out_of_range", "disconnected"] }
+      }
+    },
+    "faults": { "type": "array", "items": { "$ref": "#/$defs/fault" }, "uniqueItems": true }
+  }
+}
