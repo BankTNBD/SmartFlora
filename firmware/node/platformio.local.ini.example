@@ -1,0 +1,4 @@
+; Copy to platformio.local.ini (git-ignored) and set your own serial port: `pio device list`.
+[env]
+upload_port = /dev/cu.usbserial-XXXX
+monitor_port = /dev/cu.usbserial-XXXX
