@@ -11,11 +11,10 @@
       "pattern": "Z$"
     },
     "nodeId": { "description": "ESP32 sensor node, from its MAC address.", "type": "string", "pattern": "^node-[0-9a-f]{12}$", "examples": ["node-a4cf12b07e10"] },
-    "greenhouseId": { "description": "Stable greenhouse identifier, not the display name (names are user-editable). Chosen when the greenhouse is created.", "type": "string", "pattern": "^gh-[0-9a-z]{1,12}$", "examples": ["gh-a"] },
     "uuid": { "description": "Frame / command identifier. Generated once by the sender and reused on every retry, so it works as an idempotency key.", "type": "string", "format": "uuid" },
     "actuator": { "enum": ["pump", "fan"] },
     "switchState": { "enum": ["on", "off"] },
-    "mode": { "description": "Per greenhouse. auto = the gateway control loop decides; manual = the user switches the actuators.", "enum": ["auto", "manual"] },
+    "mode": { "description": "Per gateway. auto = the gateway control loop decides; manual = the user switches the actuators.", "enum": ["auto", "manual"] },
     "readings": {
       "description": "One sample from the sensors a node has installed. A key that is absent means the node has no such sensor; a value of null means the sensor is installed but failed, and is listed in faults. At least one key. This object is also the registry of readings: a gateway derives its accepted fields and ranges from these properties, so a new sensor type is added here. Source sensor: soil_moisture -> Capacitive Soil Moisture, soil_temp -> DS18B20, air_* -> DHT22, light -> BH1750.",
       "type": "object",

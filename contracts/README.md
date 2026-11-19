@@ -70,9 +70,9 @@ Everything the gateway says goes up through HTTP (one reliable path); the WebSoc
 
 | `type` | Meaning |
 |---|---|
-| `telemetry` | One node sample, with `greenhouse_id` added by the gateway. `boot`, `seq` and `uptime_s` are not forwarded. |
+| `telemetry` | One node sample. `boot`, `seq` and `uptime_s` are not forwarded. |
 | `node_status` | A node went `online` / `offline`. |
-| `control_state` | Mode, pump and fan of one greenhouse. Latest `ts` wins. |
+| `control_state` | Mode, pump and fan of this gateway. Latest `ts` wins. |
 | `result` | Answer to a downlink frame: `applied`, or `rejected` with an `error_code`. |
 
 **Downlink frames** ([`downlink-frame`](gateway-cloud/downlink-frame.schema.json)):
@@ -80,7 +80,7 @@ Everything the gateway says goes up through HTTP (one reliable path); the WebSoc
 | `type` | Meaning |
 |---|---|
 | `command` | Switch the pump or fan. Manual mode only. Carries `expires_at` and is never replayed. |
-| `config` | A greenhouse's plant and mode. Sent for every greenhouse each time the WebSocket connects. |
+| `config` | This gateway's plant and mode. Sent each time the WebSocket connects. |
 
 How it behaves:
 - **Store and forward.** The gateway writes every uplink frame to a persistent outbox with a fresh `id`, then sends from it. A frame leaves the outbox when the response says `accepted`, `duplicate` or `rejected`. Anything else (timeout, 5xx, 429) means resend the same batch with the same ids.
@@ -99,7 +99,7 @@ How it behaves:
 - **A missing key means the sensor is not installed; `null` means it failed.** A node reports only the sensors it has (at least one) in `readings`. A failed sensor reads `null`, with the sensor and cause listed in `faults`. Never send `0` in its place. Consumers must treat every key as optional. `common.schema.json` `readings` is the single registry of fields and valid ranges.
 - **Units are part of the field name** (`_pct`, `_c`, `_lux`, `_s`), matching the table in [DESIGN.md §4.1](../docs/design/DESIGN.md).
 - **`node_id`** is `node-<12 hex digits of the MAC address>`.
-- **A node does not know which greenhouse it is in.** The `node_id` → greenhouse mapping is gateway configuration, so a module can move without reflashing firmware.
+- **A gateway is the grouping unit.** One gateway is one greenhouse (a group of nodes, one plant, one pump and fan). A node does not know which gateway it belongs to: it belongs to whichever gateway's broker it publishes to, so moving a module means pointing it at another broker. `gateway_id` (`gw-<12 hex digits of the MAC address>`) identifies the group in URLs and in the cloud.
 - **De-duplication:** the gateway drops repeated messages (for example QoS 1 redelivery) by `(node_id, boot, seq)`. `boot` is a boot counter kept in NVS; `seq` increases by 1 per cycle and restarts at 0 after a boot.
 - **A node that dies silently:** `status` is retained and the node registers a Last Will (`{"node_id": …, "state": "offline"}`) when it connects, so the broker announces `offline` for it.
 - **Security (MQTT):** set ACLs so a node can publish only to its own `smartflora/v1/<node_id>/#`.

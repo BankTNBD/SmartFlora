@@ -18,8 +18,8 @@
           "id": { "$ref": "../common/common.schema.json#/$defs/uuid" },
           "status": { "enum": ["accepted", "duplicate", "rejected"] },
           "error_code": {
-            "description": "invalid_frame: does not match the schema. unsupported_type: a frame type this cloud version does not know. unknown_greenhouse: greenhouse_id is not registered for this gateway.",
-            "enum": ["invalid_frame", "unsupported_type", "unknown_greenhouse"]
+            "description": "invalid_frame: does not match the schema. unsupported_type: a frame type this cloud version does not know.",
+            "enum": ["invalid_frame", "unsupported_type"]
           }
         },
         "if": { "properties": { "status": { "const": "rejected" } } },

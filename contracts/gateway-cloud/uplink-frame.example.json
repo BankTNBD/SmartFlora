@@ -4,7 +4,6 @@
     "type": "telemetry",
     "ts": "2026-11-15T03:20:00Z",
     "payload": {
-      "greenhouse_id": "gh-a",
       "node_id": "node-a4cf12b07e10",
       "readings": {
         "soil_moisture_pct": 48.2,
@@ -22,7 +21,6 @@
     "type": "telemetry",
     "ts": "2026-11-15T03:20:30Z",
     "payload": {
-      "greenhouse_id": "gh-a",
       "node_id": "node-a4cf12b07e10",
       "readings": {
         "soil_moisture_pct": 48.0,
@@ -39,13 +37,13 @@
     "id": "e41d6b08-7c3a-4a95-8f12-b09a5d7c6e03",
     "type": "node_status",
     "ts": "2026-11-15T03:25:12Z",
-    "payload": { "greenhouse_id": "gh-a", "node_id": "node-a4cf12b07e10", "state": "offline" }
+    "payload": { "node_id": "node-a4cf12b07e10", "state": "offline" }
   },
   {
     "id": "7a2b9d44-5e60-4c18-a3f7-1d8e0b6c2a04",
     "type": "control_state",
     "ts": "2026-11-15T03:21:05Z",
-    "payload": { "greenhouse_id": "gh-a", "mode": "manual", "pump": "on", "fan": "off" }
+    "payload": { "mode": "manual", "pump": "on", "fan": "off" }
   },
   {
     "id": "b83f1e60-2d9c-4b7a-90e5-6c4a8d1f3b05",

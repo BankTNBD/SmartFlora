@@ -3,12 +3,12 @@
     "id": "d19a4c7e-6b32-4e85-a1f0-3c7b9e2d5a11",
     "type": "command",
     "ts": "2026-11-15T03:21:04Z",
-    "payload": { "greenhouse_id": "gh-a", "actuator": "pump", "state": "on", "expires_at": "2026-11-15T03:21:14Z" }
+    "payload": { "actuator": "pump", "state": "on", "expires_at": "2026-11-15T03:21:14Z" }
   },
   {
     "id": "c07b5e2a-8d41-4f93-a6c1-5e9d3b7a2f13",
     "type": "config",
     "ts": "2026-11-15T03:19:58Z",
-    "payload": { "greenhouse_id": "gh-a", "plant": "Chili pepper", "mode": "manual" }
+    "payload": { "plant": "Chili pepper", "mode": "manual" }
   }
 ]

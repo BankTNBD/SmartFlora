@@ -6,7 +6,7 @@
   "oneOf": [
     {
       "title": "telemetry",
-      "description": "One sensor-node sample, forwarded after the gateway has de-duplicated it by (node_id, boot, seq) and mapped node_id to a greenhouse. ts is the node's sample time, or the gateway's arrival time when the node sent none.",
+      "description": "One sensor-node sample, forwarded after the gateway has de-duplicated it by (node_id, boot, seq). ts is the node's sample time, or the gateway's arrival time when the node sent none.",
       "type": "object",
       "required": ["id", "type", "ts", "payload"],
       "additionalProperties": false,
@@ -16,10 +16,9 @@
         "ts": { "$ref": "../common/common.schema.json#/$defs/timestamp" },
         "payload": {
           "type": "object",
-          "required": ["greenhouse_id", "node_id", "readings", "faults"],
+          "required": ["node_id", "readings", "faults"],
           "additionalProperties": false,
           "properties": {
-            "greenhouse_id": { "$ref": "../common/common.schema.json#/$defs/greenhouseId" },
             "node_id": { "$ref": "../common/common.schema.json#/$defs/nodeId" },
             "readings": { "$ref": "../common/common.schema.json#/$defs/readings" },
             "faults": { "$ref": "../common/common.schema.json#/$defs/faults" }
@@ -39,10 +38,9 @@
         "ts": { "$ref": "../common/common.schema.json#/$defs/timestamp" },
         "payload": {
           "type": "object",
-          "required": ["greenhouse_id", "node_id", "state"],
+          "required": ["node_id", "state"],
           "additionalProperties": false,
           "properties": {
-            "greenhouse_id": { "$ref": "../common/common.schema.json#/$defs/greenhouseId" },
             "node_id": { "$ref": "../common/common.schema.json#/$defs/nodeId" },
             "state": { "enum": ["online", "offline"] }
           }
@@ -51,7 +49,7 @@
     },
     {
       "title": "control_state",
-      "description": "Full control state of one greenhouse. Sent on every change, and for every greenhouse after the gateway has applied the config the cloud sends on connect. When two of these disagree the one with the later ts wins.",
+      "description": "Full control state of this gateway. Sent on every change, and after the gateway has applied the config the cloud sends on connect. When two of these disagree the one with the later ts wins.",
       "type": "object",
       "required": ["id", "type", "ts", "payload"],
       "additionalProperties": false,
@@ -61,10 +59,9 @@
         "ts": { "$ref": "../common/common.schema.json#/$defs/timestamp" },
         "payload": {
           "type": "object",
-          "required": ["greenhouse_id", "mode", "pump", "fan"],
+          "required": ["mode", "pump", "fan"],
           "additionalProperties": false,
           "properties": {
-            "greenhouse_id": { "$ref": "../common/common.schema.json#/$defs/greenhouseId" },
             "mode": { "$ref": "../common/common.schema.json#/$defs/mode" },
             "pump": { "$ref": "../common/common.schema.json#/$defs/switchState" },
             "fan": { "$ref": "../common/common.schema.json#/$defs/switchState" }
@@ -90,8 +87,8 @@
             "ref": { "description": "id of the downlink frame this answers.", "$ref": "../common/common.schema.json#/$defs/uuid" },
             "status": { "enum": ["applied", "rejected"] },
             "error_code": {
-              "description": "Machine-readable reason, translated by the UI (key, not text). not_manual_mode: a command arrived while the greenhouse is in auto mode. expired: expires_at had already passed. unknown_greenhouse: greenhouse_id is not configured on this gateway. actuator_fault: the pump or fan could not be switched.",
-              "enum": ["not_manual_mode", "expired", "unknown_greenhouse", "actuator_fault"]
+              "description": "Machine-readable reason, translated by the UI (key, not text). not_manual_mode: a command arrived while the gateway is in auto mode. expired: expires_at had already passed. actuator_fault: the pump or fan could not be switched.",
+              "enum": ["not_manual_mode", "expired", "actuator_fault"]
             }
           },
           "if": { "properties": { "status": { "const": "rejected" } } },

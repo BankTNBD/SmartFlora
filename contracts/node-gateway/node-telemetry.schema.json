@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://smartflora.example/contracts/v1/node-gateway/node-telemetry.schema.json",
   "title": "Sensor node telemetry",
-  "description": "Sensor node (ESP32) -> Gateway. MQTT topic smartflora/v1/{node_id}/telemetry, QoS 1, not retained. The node does not know its greenhouse; the gateway maps node_id -> greenhouse_id.",
+  "description": "Sensor node (ESP32) -> Gateway. MQTT topic smartflora/v1/{node_id}/telemetry, QoS 1, not retained. The node does not know which gateway it reports to; every node that publishes to a gateway belongs to it.",
   "type": "object",
   "required": ["node_id", "boot", "seq", "uptime_s", "readings", "faults"],
   "additionalProperties": false,

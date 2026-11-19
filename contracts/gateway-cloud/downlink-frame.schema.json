@@ -6,7 +6,7 @@
   "oneOf": [
     {
       "title": "command",
-      "description": "Switch one actuator. Only valid while the greenhouse is in manual mode. A live action, never replayed: the gateway rejects it with error_code 'expired' once expires_at has passed (for example after a reconnect), so a stale 'pump on' cannot fire later.",
+      "description": "Switch one actuator. Only valid while the gateway is in manual mode. A live action, never replayed: the gateway rejects it with error_code 'expired' once expires_at has passed (for example after a reconnect), so a stale 'pump on' cannot fire later.",
       "type": "object",
       "required": ["id", "type", "ts", "payload"],
       "additionalProperties": false,
@@ -16,10 +16,9 @@
         "ts": { "$ref": "../common/common.schema.json#/$defs/timestamp" },
         "payload": {
           "type": "object",
-          "required": ["greenhouse_id", "actuator", "state", "expires_at"],
+          "required": ["actuator", "state", "expires_at"],
           "additionalProperties": false,
           "properties": {
-            "greenhouse_id": { "$ref": "../common/common.schema.json#/$defs/greenhouseId" },
             "actuator": { "$ref": "../common/common.schema.json#/$defs/actuator" },
             "state": { "$ref": "../common/common.schema.json#/$defs/switchState" },
             "expires_at": { "description": "Must be later than ts. Short, a few seconds.", "$ref": "../common/common.schema.json#/$defs/timestamp" }
@@ -29,7 +28,7 @@
     },
     {
       "title": "config",
-      "description": "Desired settings of one greenhouse. This is state, not an action: it is safe to repeat, and the cloud sends one per greenhouse every time the WebSocket connects, so a gateway that was offline catches up. The gateway needs the plant to pick optimal ranges (DESIGN.md section 4.1) for auto mode. Answered by a 'result', then a 'control_state'.",
+      "description": "Desired settings of this gateway. This is state, not an action: it is safe to repeat, and the cloud sends one every time the WebSocket connects, so a gateway that was offline catches up. The gateway needs the plant to pick optimal ranges (DESIGN.md section 4.1) for auto mode. Answered by a 'result', then a 'control_state'.",
       "type": "object",
       "required": ["id", "type", "ts", "payload"],
       "additionalProperties": false,
@@ -39,10 +38,9 @@
         "ts": { "$ref": "../common/common.schema.json#/$defs/timestamp" },
         "payload": {
           "type": "object",
-          "required": ["greenhouse_id", "plant", "mode"],
+          "required": ["plant", "mode"],
           "additionalProperties": false,
           "properties": {
-            "greenhouse_id": { "$ref": "../common/common.schema.json#/$defs/greenhouseId" },
             "plant": { "description": "English key, translated by the UI (DESIGN.md section 6).", "enum": ["Tomato", "Basil", "Lettuce", "Chili pepper"] },
             "mode": { "$ref": "../common/common.schema.json#/$defs/mode" }
           }
