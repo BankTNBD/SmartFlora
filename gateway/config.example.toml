@@ -1,0 +1,19 @@
+# Copy to /etc/smartflora/gateway.toml (setup-gateway.sh does this) and edit. Holds a password: keep it mode 600.
+# "gw-" + the 12 hex digits of this Pi's MAC address (setup-gateway.sh fills it in). This gateway is one greenhouse:
+# every node that publishes to its broker belongs to it.
+gateway_id = "gw-000000000000"
+outbox_path = "/var/lib/smartflora/outbox.db"
+
+[mqtt]
+host = "localhost"
+user = "smartflora"
+password = "your-mqtt-password"
+
+[firebase]
+# Service account key from Firebase console > Project settings > Service accounts. Never commit it.
+key_file = "/etc/smartflora/firebase-key.json"
+
+[upload]
+# At most one telemetry sample per node is uploaded this often. Each upload costs 2 Firestore writes, and the
+# free quota is 20,000 writes/day: 30 s is about 5,800/day per node.
+telemetry_interval_s = 30
