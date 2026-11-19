@@ -1,4 +1,4 @@
-// Sensor node: real soil moisture sensor + mocked DS18B20/DHT22/BH1750.
+// Sensor node: real AM2301 (DHT21), DS18B20, BH1750 and capacitive soil moisture sensors.
 // Publishes to the gateway's Mosquitto as defined in contracts/node-gateway:
 //   smartflora/v1/{node_id}/telemetry  QoS 1, not retained, every CYCLE_MS
 //   smartflora/v1/{node_id}/status     QoS 1, retained: "online" on connect, "offline" as the Last Will
@@ -13,22 +13,13 @@
 #endif
 #include <espMqttClient.h>
 
-#include "mock_sensors.h"
+#include "sensors.h"
 #include "secrets.h"  // copy secrets.example.h
 
-#ifdef ESP8266
-constexpr uint8_t PIN_SOIL = A0;  // Wemos D1 R1: only ADC, 10-bit, 0-3.3 V on the header
-constexpr int ADC_MAX = 1023;
-#else
-constexpr uint8_t PIN_SOIL = 34;  // ESP32 ADC1 only: ADC2 is unusable while Wi-Fi is on
-constexpr int ADC_MAX = 4095;
-#endif
-// Placeholder calibration: replace with the raw values read in dry air and in water.
-constexpr int SOIL_DRY_RAW = ADC_MAX * 3 / 4;
-constexpr int SOIL_WET_RAW = ADC_MAX / 4;
 constexpr uint32_t CYCLE_MS = 5000;
+constexpr uint32_t WARMUP_MS = 2000;  // the DHT21 needs about 2 s after power-up before its first read
 constexpr uint32_t RECONNECT_MS = 5000;
-constexpr char FW_VERSION[] = "0.1.0";
+constexpr char FW_VERSION[] = "0.2.0";
 
 // espMqttClient keeps pointers to the client id, topic and Last Will payload, so these must outlive it.
 char nodeId[18];  // "node-" + 12 hex digits
@@ -88,28 +79,60 @@ const char* resetReason() {
 }
 
 void publishOnline() {
-  char json[320];
-  // The soil sensor is real; the other three are mocked, so they are reported as absent.
+  char json[360];
+  // Sensor states come from the latest reads, so they reflect what is actually wired.
   snprintf(json, sizeof(json),
            "{\"node_id\":\"%s\",\"state\":\"online\",\"fw_version\":\"%s\",\"uptime_s\":%lu,\"rssi_dbm\":%d,"
            "\"free_heap_bytes\":%lu,\"reset_reason\":\"%s\","
-           "\"sensors\":{\"ds18b20\":\"absent\",\"soil\":\"ok\",\"dht22\":\"absent\",\"bh1750\":\"absent\"}}",
+           "\"sensors\":{\"ds18b20\":\"%s\",\"soil\":\"%s\",\"dht22\":\"%s\",\"bh1750\":\"%s\"}}",
            nodeId, FW_VERSION, (unsigned long)(millis() / 1000), (int)WiFi.RSSI(), (unsigned long)ESP.getFreeHeap(),
-           resetReason());
+           resetReason(), sensors::statusOf(sensors::DS18B20), sensors::statusOf(sensors::SOIL),
+           sensors::statusOf(sensors::DHT22), sensors::statusOf(sensors::BH1750_));
   mqtt.publish(topicStatus, 1, true, json);
 }
 
-void publishTelemetry() {
-  int soilRaw = analogRead(PIN_SOIL);
-  int soilPct = constrain(map(soilRaw, SOIL_DRY_RAW, SOIL_WET_RAW, 0, 100), 0, 100);
+// A failed sensor is sent as null, never 0 (contracts/README.md).
+void number(char* out, size_t n, bool ok, const char* fmt, double v) {
+  if (ok) snprintf(out, n, fmt, v);
+  else snprintf(out, n, "null");
+}
 
-  char json[320];
+void publishTelemetry() {
+  int soilRaw = 0, soilPct = 0;
+  float soilTempC = 0, airTempC = 0, airHumidityPct = 0, lux = 0;
+  const char *fSoil, *fDs, *fAir, *fLight;
+  bool okSoil = sensors::readSoil(soilRaw, soilPct, fSoil);
+  bool okDs = sensors::readSoilTemp(soilTempC, fDs);
+  bool okAir = sensors::readAir(airTempC, airHumidityPct, fAir);
+  bool okLight = sensors::readLight(lux, fLight);
+
+  char vPct[8], vRaw[8], vSoilT[12], vAirT[12], vHum[12], vLux[12];
+  number(vPct, sizeof(vPct), okSoil, "%.0f", soilPct);
+  number(vRaw, sizeof(vRaw), okSoil, "%.0f", soilRaw);
+  number(vSoilT, sizeof(vSoilT), okDs, "%.1f", soilTempC);
+  number(vAirT, sizeof(vAirT), okAir, "%.1f", airTempC);
+  number(vHum, sizeof(vHum), okAir, "%.1f", airHumidityPct);
+  number(vLux, sizeof(vLux), okLight, "%.0f", lux);
+
+  char faults[220];
+  size_t len = 0;
+  faults[0] = '\0';
+  auto addFault = [&](bool ok, const char* sensor, const char* code) {
+    if (ok) return;
+    len += snprintf(faults + len, sizeof(faults) - len, "%s{\"sensor\":\"%s\",\"code\":\"%s\"}", len ? "," : "", sensor, code);
+  };
+  addFault(okSoil, "soil", fSoil);
+  addFault(okDs, "ds18b20", fDs);
+  addFault(okAir, "dht22", fAir);
+  addFault(okLight, "bh1750", fLight);
+
+  char json[512];
   snprintf(json, sizeof(json),
            "{\"node_id\":\"%s\",\"boot\":%lu,\"seq\":%lu,\"uptime_s\":%lu,\"readings\":{"
-           "\"soil_moisture_pct\":%d,\"soil_moisture_raw\":%d,\"soil_temp_c\":%.1f,"
-           "\"air_temp_c\":%.1f,\"air_humidity_pct\":%.1f,\"light_lux\":%.0f},\"faults\":[]}",
-           nodeId, (unsigned long)boot, (unsigned long)seq++, (unsigned long)(millis() / 1000), soilPct, soilRaw,
-           mock::soilTempC(), mock::airTempC(), mock::airHumidityPct(), mock::lightLux());
+           "\"soil_moisture_pct\":%s,\"soil_moisture_raw\":%s,\"soil_temp_c\":%s,"
+           "\"air_temp_c\":%s,\"air_humidity_pct\":%s,\"light_lux\":%s},\"faults\":[%s]}",
+           nodeId, (unsigned long)boot, (unsigned long)seq++, (unsigned long)(millis() / 1000), vPct, vRaw, vSoilT,
+           vAirT, vHum, vLux, faults);
   Serial.println(json);
   if (mqtt.connected()) mqtt.publish(topicTelemetry, 1, false, json);
 }
@@ -120,6 +143,7 @@ void setup() {
   analogReadResolution(12);
 #endif
   boot = nextBootCount();
+  sensors::begin();
 
   WiFi.mode(WIFI_STA);
   uint8_t mac[6];
@@ -136,7 +160,7 @@ void setup() {
   mqtt.onConnect([](bool) { publishOnline(); });
 
   WiFi.begin(WIFI_SSID, WIFI_PASSWORD);  // the core reconnects on its own after a drop
-  lastSampleMs = millis() - CYCLE_MS;       // first sample right away
+  lastSampleMs = millis() - CYCLE_MS + WARMUP_MS;  // first sample once the sensors have warmed up
   lastConnectMs = millis() - RECONNECT_MS;  // first connect attempt right away
 }
 
