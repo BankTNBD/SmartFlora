@@ -14,6 +14,9 @@ python3 -m venv "$HERE/.venv"
 sudo install -d -o "$USER" -g "$USER" -m 700 "$CONF_DIR"
 if [ ! -f "$CONF_DIR/gateway.toml" ]; then
   install -m 600 "$HERE/config.example.toml" "$CONF_DIR/gateway.toml"
+  # gateway_id = "gw-" + the MAC address of this Pi (wired interface first)
+  MAC="$(cat /sys/class/net/eth0/address 2>/dev/null || cat /sys/class/net/wlan0/address)"
+  sed -i "s/gw-000000000000/gw-${MAC//:/}/" "$CONF_DIR/gateway.toml"
 fi
 
 sed -e "s|@USER@|$USER|g" -e "s|@DIR@|$HERE|g" "$HERE/smartflora-gateway.service" |

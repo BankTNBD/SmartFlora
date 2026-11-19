@@ -22,7 +22,7 @@ import paho.mqtt.client as mqtt
 log = logging.getLogger("gateway")
 
 NODE_ID = re.compile(r"^node-[0-9a-f]{12}$")
-GREENHOUSE_ID = re.compile(r"^gh-[0-9a-z]{1,12}$")
+GATEWAY_ID = re.compile(r"^gw-[0-9a-f]{12}$")
 # The repo layout is kept on the Pi (~/gateway next to ~/contracts), so the contract is read from there.
 COMMON_SCHEMA = Path(__file__).resolve().parent.parent / "contracts" / "common" / "common.schema.json"
 BATCH = 100  # frames per Firestore batch (2 writes each, limit 500)
@@ -134,13 +134,11 @@ class Outbox:
 
 
 class Gateway:
-    def __init__(self, outbox, nodes, interval_s, spec=None):
+    def __init__(self, outbox, interval_s, spec=None):
         self.spec = spec or Spec()
         self.outbox = outbox
-        self.nodes = nodes  # node_id -> greenhouse_id
         self.interval_s = interval_s
         self.last_kept = {}  # node_id -> monotonic time of the last telemetry frame queued
-        self.unknown = set()
         self.now = lambda: datetime.now(timezone.utc)
         self.mono = time.monotonic
 
@@ -150,24 +148,18 @@ class Gateway:
             _, version, node_id, kind = topic.split("/")
             if version != "v1" or not NODE_ID.match(node_id):
                 raise Invalid("unexpected topic")
-            greenhouse = self.nodes.get(node_id)
-            if greenhouse is None:
-                if node_id not in self.unknown:
-                    self.unknown.add(node_id)
-                    log.warning("%s is not in [nodes]; ignoring it", node_id)
-                return
             msg = json.loads(raw)
             if kind == "telemetry":
-                self._telemetry(msg, node_id, greenhouse)
+                self._telemetry(msg, node_id)
             elif kind == "status":
-                self._status(msg, node_id, greenhouse)
+                self._status(msg, node_id)
         except (Invalid, ValueError) as e:  # ValueError covers bad JSON and the topic unpack
             log.warning("dropped %s: %s", topic, e)
 
     def _frame(self, type_, ts, payload):
         return {"id": str(uuid.uuid4()), "type": type_, "ts": iso(ts), "payload": payload}
 
-    def _telemetry(self, msg, node_id, greenhouse):
+    def _telemetry(self, msg, node_id):
         validate_telemetry(msg, node_id, self.spec)
         if not self.outbox.is_new(node_id, msg["boot"], msg["seq"]):
             return  # QoS 1 redelivery
@@ -178,12 +170,12 @@ class Gateway:
             return
         self.last_kept[node_id] = mono
         ts = parse_ts(msg["ts"]) if "ts" in msg else self.now()
-        payload = {"greenhouse_id": greenhouse, "node_id": node_id, "readings": msg["readings"], "faults": msg["faults"]}
+        payload = {"node_id": node_id, "readings": msg["readings"], "faults": msg["faults"]}
         self.outbox.add(self._frame("telemetry", ts, payload), seen)
 
-    def _status(self, msg, node_id, greenhouse):
+    def _status(self, msg, node_id):
         validate_status(msg, node_id)
-        payload = {"greenhouse_id": greenhouse, "node_id": node_id, "state": msg["state"]}
+        payload = {"node_id": node_id, "state": msg["state"]}
         self.outbox.add(self._frame("node_status", self.now(), payload))
 
 
@@ -192,29 +184,45 @@ class PermanentError(Exception):
 
 
 class FirestoreSink:
-    def __init__(self, key_file):
-        from google.cloud import firestore
+    """Writes frames as gateways/{gateway_id}/nodes/{node_id} (latest + status) and gateways/{gateway_id}/readings/{frame_id}.
 
-        self.db = firestore.Client.from_service_account_json(key_file)
+    A gateway is the grouping unit (one greenhouse). Each node keeps its own latest sample, so several nodes under
+    one gateway never overwrite each other and a dashboard merges them. The gateway document itself is only created
+    empty: its name, plant, mode and switches belong to the dashboard.
+    """
+
+    def __init__(self, gateway_id, key_file=None, db=None):
+        if db is None:
+            from google.cloud import firestore
+
+            db = firestore.Client.from_service_account_json(key_file)
+        self.db = db
+        self.gateway = db.collection("gateways").document(gateway_id)
+        self.created = False  # the empty gateway document is written once
 
     def write(self, frames):
         from google.api_core.exceptions import InvalidArgument
 
         batch = self.db.batch()
+        if not self.created:
+            batch.set(self.gateway, {}, merge=True)
         for f in frames:
             p = f["payload"]
             ts = parse_ts(f["ts"])
-            gh = self.db.collection("greenhouses").document(p["greenhouse_id"])
+            node = self.gateway.collection("nodes").document(p["node_id"])
             if f["type"] == "telemetry":
                 data = {"ts": ts, "node_id": p["node_id"], "readings": p["readings"], "faults": p["faults"]}
-                batch.set(gh.collection("readings").document(f["id"]), data)
-                batch.set(gh, {"latest": data}, merge=True)
+                batch.set(self.gateway.collection("readings").document(f["id"]), data)
+                # A field-path merge replaces `latest` as a whole; a plain merge would keep readings of a
+                # sensor that has since disappeared from the node's samples.
+                batch.set(node, {"latest": data}, merge=["latest"])
             elif f["type"] == "node_status":
-                batch.set(gh, {"node": {"node_id": p["node_id"], "state": p["state"], "ts": ts}}, merge=True)
+                batch.set(node, {"status": {"state": p["state"], "ts": ts}}, merge=["status"])
         try:
             batch.commit()
         except InvalidArgument as e:
             raise PermanentError(str(e)) from e
+        self.created = True
 
 
 def upload_forever(outbox, sink, stop):
@@ -240,14 +248,13 @@ def upload_forever(outbox, sink, stop):
 def main(config_path):
     with open(config_path, "rb") as f:
         cfg = tomllib.load(f)
-    nodes = cfg["nodes"]
-    for node_id, greenhouse in nodes.items():
-        if not NODE_ID.match(node_id) or not GREENHOUSE_ID.match(greenhouse):
-            sys.exit(f"bad [nodes] entry: {node_id} = {greenhouse}")
+    gateway_id = cfg.get("gateway_id", "")
+    if not GATEWAY_ID.match(gateway_id):
+        sys.exit('gateway_id in the config must look like "gw-" plus the 12 hex digits of this Pi\'s MAC address')
 
     outbox = Outbox(cfg["outbox_path"])
-    gateway = Gateway(outbox, nodes, cfg["upload"]["telemetry_interval_s"])
-    sink = FirestoreSink(cfg["firebase"]["key_file"])
+    gateway = Gateway(outbox, cfg["upload"]["telemetry_interval_s"])
+    sink = FirestoreSink(gateway_id, key_file=cfg["firebase"]["key_file"])
     m = cfg["mqtt"]
 
     # Fixed client id + persistent session: Mosquitto queues QoS 1 messages while the gateway is down.

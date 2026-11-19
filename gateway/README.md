@@ -14,10 +14,17 @@ SQLite outbox and writes it to Firestore.
 
 ## Firestore layout
 
+One gateway is one greenhouse: the gateway is the grouping unit, and every node that publishes to its broker belongs
+to it. `gateway_id` is `gw-` plus the 12 hex digits of the Pi's MAC address, set in `gateway.toml`.
+
 | Path | Written by the gateway |
 |---|---|
-| `greenhouses/{gh}` | `latest` (`ts`, `node_id`, `readings`, `faults`) and `node` (`node_id`, `state`, `ts`), merged; it never touches `name`, `plant`, `mode`, `pump` or `fan` |
-| `greenhouses/{gh}/readings/{frame_id}` | One document per uploaded sample, for sparklines and CSV export |
+| `gateways/{gateway_id}` | Created empty once; its `name`, `plant`, `mode`, `pump` and `fan` belong to the dashboard |
+| `gateways/{gateway_id}/nodes/{node_id}` | `latest` (`ts`, `node_id`, `readings`, `faults`; replaced whole each time) and `status` (`state`, `ts`), one document per node |
+| `gateways/{gateway_id}/readings/{frame_id}` | One document per uploaded sample, for sparklines and CSV export |
+
+Each node keeps its own `latest`, so several nodes under one gateway do not overwrite each other. A reader merges them:
+the newest non-null value of each field from the nodes that are online and recent.
 
 ## Differences from [`contracts/gateway-cloud`](../contracts/gateway-cloud)
 
@@ -30,8 +37,8 @@ Downlink (WebSocket commands and config) and the `control_state` / `result` fram
 1. Mosquitto: `./setup-mosquitto.sh` (once).
 2. Firebase service account key (Firebase console → Project settings → Service accounts → Generate new private key).
    Copy it to `/etc/smartflora/firebase-key.json` with mode 600. It grants full access to the project: never commit it.
-3. Copy `contracts/` to the Pi next to `gateway/` (`~/contracts`): the service reads the accepted readings fields and ranges from `contracts/common/common.schema.json`, so a new sensor type needs no gateway change. Then `./setup-gateway.sh`, then edit `/etc/smartflora/gateway.toml`: MQTT password and the `[nodes]` mapping
-   (`node_id` → `gh-…`).
+3. Copy `contracts/` to the Pi next to `gateway/` (`~/contracts`): the service reads the accepted readings fields and ranges from `contracts/common/common.schema.json`, so a new sensor type needs no gateway change. Then `./setup-gateway.sh`, then edit `/etc/smartflora/gateway.toml`: the MQTT password (`gateway_id` is filled in from the Pi's MAC; check it)
+
 4. `sudo systemctl start smartflora-gateway`, then `journalctl -u smartflora-gateway -f`.
 
-At the default 30 s upload interval each greenhouse costs about 5,800 Firestore writes a day (the free quota is 20,000).
+At the default 30 s upload interval each node costs about 5,800 Firestore writes a day (the free quota is 20,000).

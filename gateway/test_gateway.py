@@ -8,6 +8,7 @@ from datetime import datetime, timezone
 import gateway as gw
 
 NODE = "node-a4cf12b07e10"
+GW = "gw-b827eb123456"
 TOPIC = f"smartflora/v1/{NODE}/telemetry"
 STATUS_TOPIC = f"smartflora/v1/{NODE}/status"
 
@@ -27,7 +28,7 @@ class GatewayTest(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.TemporaryDirectory()
         self.outbox = gw.Outbox(os.path.join(self.dir.name, "outbox.db"))
-        self.g = gw.Gateway(self.outbox, {NODE: "gh-a"}, interval_s=30)
+        self.g = gw.Gateway(self.outbox, interval_s=30)
         self.clock = 0.0
         self.g.mono = lambda: self.clock
         self.g.now = lambda: datetime(2026, 11, 19, 12, 0, 0, tzinfo=timezone.utc)
@@ -43,7 +44,6 @@ class GatewayTest(unittest.TestCase):
         (frame,) = self.queued()
         self.assertEqual(frame["type"], "telemetry")
         self.assertEqual(frame["ts"], "2026-11-19T12:00:00.000Z")  # node sent no ts: arrival time
-        self.assertEqual(frame["payload"]["greenhouse_id"], "gh-a")
         self.assertEqual(frame["payload"]["node_id"], NODE)
         self.assertNotIn("boot", frame["payload"])
 
@@ -55,7 +55,7 @@ class GatewayTest(unittest.TestCase):
 
     def test_dedup_survives_restart(self):
         self.g.handle(TOPIC, telemetry(seq=0))
-        g2 = gw.Gateway(self.outbox, {NODE: "gh-a"}, interval_s=30)
+        g2 = gw.Gateway(self.outbox, interval_s=30)
         g2.handle(TOPIC, telemetry(seq=0))
         self.assertEqual(len(self.queued()), 1)
 
@@ -80,7 +80,7 @@ class GatewayTest(unittest.TestCase):
         self.g.handle(STATUS_TOPIC, json.dumps({"node_id": NODE, "state": "offline"}))
         (frame,) = self.queued()
         self.assertEqual(frame["type"], "node_status")
-        self.assertEqual(frame["payload"], {"greenhouse_id": "gh-a", "node_id": NODE, "state": "offline"})
+        self.assertEqual(frame["payload"], {"node_id": NODE, "state": "offline"})
 
     def test_invalid_messages_are_dropped(self):
         bad = [
@@ -113,11 +113,6 @@ class GatewayTest(unittest.TestCase):
         self.g.handle(TOPIC, telemetry(readings=readings, faults=[{"sensor": "ds18b20", "code": "no_response"}]))
         self.assertEqual(len(self.queued()), 1)
 
-    def test_unmapped_node_is_ignored(self):
-        other = "node-000000000001"
-        self.g.handle(f"smartflora/v1/{other}/telemetry", telemetry(node_id=other))
-        self.assertEqual(self.queued(), [])
-
 
 class FakeSink:
     def __init__(self, outcomes):
@@ -129,6 +124,66 @@ class FakeSink:
         if outcome:
             raise outcome
         self.written.append(frames)
+
+
+class FakeRef:
+    def __init__(self, path):
+        self.path = path
+
+    def collection(self, name):
+        return FakeRef(self.path + "/" + name)
+
+    def document(self, name):
+        return FakeRef(self.path + "/" + name)
+
+
+class FakeBatch:
+    def __init__(self, sets):
+        self.sets = sets
+
+    def set(self, ref, data, merge=None):
+        self.sets.append((ref.path, data, merge))
+
+    def commit(self):
+        pass
+
+
+class FakeDb(FakeRef):
+    def __init__(self):
+        super().__init__("")
+        self.sets = []
+
+    def batch(self):
+        return FakeBatch(self.sets)
+
+
+class SinkTest(unittest.TestCase):
+    def frame(self, type_, payload, id_="f1"):
+        return {"id": id_, "type": type_, "ts": "2026-11-19T12:00:00.000Z", "payload": payload}
+
+    def test_telemetry_is_stored_per_node(self):
+        db = FakeDb()
+        readings = {"soil_moisture_pct": 40}
+        p = {"node_id": NODE, "readings": readings, "faults": []}
+        gw.FirestoreSink(GW, db=db).write([self.frame("telemetry", p)])
+        by_path = {path: (data, merge) for path, data, merge in db.sets}
+        self.assertEqual(by_path[f"/gateways/{GW}"], ({}, True))  # created empty, dashboard fields untouched
+        history, _ = by_path[f"/gateways/{GW}/readings/f1"]
+        self.assertEqual(history["readings"], readings)
+        latest, merge = by_path[f"/gateways/{GW}/nodes/{NODE}"]
+        self.assertEqual(latest["latest"]["readings"], readings)
+        self.assertEqual(merge, ["latest"])  # replaces `latest` whole, so a vanished sensor does not linger
+
+    def test_status_is_stored_per_node_and_house_created_once(self):
+        db = FakeDb()
+        sink = gw.FirestoreSink(GW, db=db)
+        p = {"node_id": NODE, "state": "offline"}
+        sink.write([self.frame("node_status", p)])
+        sink.write([self.frame("node_status", p, "f2")])
+        node_writes = [(d, m) for path, d, m in db.sets if path.endswith("/nodes/" + NODE)]
+        self.assertEqual(node_writes[0][0]["status"]["state"], "offline")
+        self.assertEqual(node_writes[0][1], ["status"])
+        self.assertEqual([path for path, _, _ in db.sets].count(f"/gateways/{GW}"), 1)
 
 
 class UploadTest(unittest.TestCase):
