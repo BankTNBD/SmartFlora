@@ -7,6 +7,10 @@ service cloud.firestore {
     match /greenhouses/{greenhouse} {
       allow read: if true;
       allow write: if false;
+      match /nodes/{node} {
+        allow read: if true;
+        allow write: if false;
+      }
       match /readings/{reading} {
         allow read: if true;
         allow write: if false;
