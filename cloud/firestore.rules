@@ -1,10 +1,10 @@
 rules_version = '2';
-// DEMO rules: anyone can read greenhouse data, nobody can write from a client.
+// DEMO rules: anyone can read gateway data, nobody can write from a client.
 // The gateway writes with a service account, which bypasses these rules.
 // Tighten the read rules (e.g. require sign-in) before the dashboard is used with real customers.
 service cloud.firestore {
   match /databases/{database}/documents {
-    match /greenhouses/{greenhouse} {
+    match /gateways/{gateway} {
       allow read: if true;
       allow write: if false;
       match /nodes/{node} {
