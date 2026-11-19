@@ -96,7 +96,7 @@ How it behaves:
 - **Version lives in the topic/URL** (`smartflora/v1/…`, `/v1/…`), not in the payload. Adding a field means changing the schema and every side together; a change that breaks old consumers means `v2`.
 - **Closed schemas** (`additionalProperties: false`) to catch typos. Senders must not send fields outside the schema.
 - **Time** is RFC 3339 UTC and always ends in `Z`. A device without a synced clock omits `ts` and the gateway stamps the arrival time.
-- **A failed sensor reads `null`**, with the sensor and cause listed in `faults`. Never send `0` in its place.
+- **A missing key means the sensor is not installed; `null` means it failed.** A node reports only the sensors it has (at least one) in `readings`. A failed sensor reads `null`, with the sensor and cause listed in `faults`. Never send `0` in its place. Consumers must treat every key as optional. `common.schema.json` `readings` is the single registry of fields and valid ranges.
 - **Units are part of the field name** (`_pct`, `_c`, `_lux`, `_s`), matching the table in [DESIGN.md §4.1](../docs/design/DESIGN.md).
 - **`node_id`** is `node-<12 hex digits of the MAC address>`.
 - **A node does not know which greenhouse it is in.** The `node_id` → greenhouse mapping is gateway configuration, so a module can move without reflashing firmware.

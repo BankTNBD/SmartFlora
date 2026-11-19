@@ -29,5 +29,13 @@
       "light_lux": 22350
     },
     "faults": [{ "sensor": "dht22", "code": "crc_error" }]
+  },
+  {
+    "node_id": "node-8cce4ecc9b3e",
+    "boot": 2,
+    "seq": 15,
+    "uptime_s": 78,
+    "readings": { "soil_moisture_pct": 52.0, "soil_moisture_raw": 1950 },
+    "faults": []
   }
 ]
