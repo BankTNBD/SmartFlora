@@ -1,0 +1,20 @@
+# Copy to /etc/smartflora/gateway.toml (setup-gateway.sh does this) and edit. Holds a password: keep it mode 600.
+outbox_path = "/var/lib/smartflora/outbox.db"
+
+[mqtt]
+host = "localhost"
+user = "smartflora"
+password = "your-mqtt-password"
+
+[firebase]
+# Service account key from Firebase console > Project settings > Service accounts. Never commit it.
+key_file = "/etc/smartflora/firebase-key.json"
+
+[upload]
+# At most one telemetry sample per node is uploaded this often. Each upload costs 2 Firestore writes, and the
+# free quota is 20,000 writes/day: 30 s is about 5,800/day per greenhouse.
+telemetry_interval_s = 30
+
+# node_id -> greenhouse_id. The node does not know which greenhouse it is in; this is where that is decided.
+[nodes]
+"node-a4cf12b07e10" = "gh-a"

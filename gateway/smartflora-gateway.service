@@ -1,0 +1,15 @@
+[Unit]
+Description=SmartFlora gateway (MQTT to Firestore)
+After=network-online.target mosquitto.service
+Wants=network-online.target
+
+[Service]
+User=@USER@
+WorkingDirectory=@DIR@
+ExecStart=@DIR@/.venv/bin/python @DIR@/gateway.py /etc/smartflora/gateway.toml
+StateDirectory=smartflora
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
