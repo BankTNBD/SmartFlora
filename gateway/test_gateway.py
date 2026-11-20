@@ -168,7 +168,7 @@ class SinkTest(unittest.TestCase):
         gw.FirestoreSink(GW, db=db).write([self.frame("telemetry", p)])
         by_path = {path: (data, merge) for path, data, merge in db.sets}
         self.assertEqual(by_path[f"/gateways/{GW}"], ({}, True))  # created empty, dashboard fields untouched
-        history, _ = by_path[f"/gateways/{GW}/readings/f1"]
+        history, _ = by_path[f"/gateways/{GW}/nodes/{NODE}/readings/f1"]
         self.assertEqual(history["readings"], readings)
         latest, merge = by_path[f"/gateways/{GW}/nodes/{NODE}"]
         self.assertEqual(latest["latest"]["readings"], readings)
