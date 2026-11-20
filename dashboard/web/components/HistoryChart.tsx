@@ -1,0 +1,67 @@
+"use client";
+// Line chart of one metric over time, with the optimal range shaded. Plain SVG, no chart library.
+import type { Range } from "@/lib/model";
+
+const W = 480, H = 130, PAD = { l: 44, r: 8, t: 8, b: 20 };
+const GAP_MS = 5 * 60_000; // no line across a hole longer than this (node was offline)
+const MAX_POINTS = 600;
+
+interface Props {
+  points: { ts: Date; v: number }[];
+  range: Range;
+  unit: string;
+  locale: string;
+  fmt: (v: number) => string;
+  label: string;
+  empty: string;
+}
+
+export default function HistoryChart({ points, range, unit, locale, fmt, label, empty }: Props) {
+  if (points.length === 0)
+    return (
+      <div className="card">
+        <div className="label">{label}</div>
+        <p className="meta">{empty}</p>
+      </div>
+    );
+
+  // Thin out long histories so the SVG stays light; keep first and last.
+  const step = Math.ceil(points.length / MAX_POINTS);
+  const pts = points.filter((_, i) => i % step === 0 || i === points.length - 1);
+  const t0 = pts[0].ts.getTime(), t1 = pts[pts.length - 1].ts.getTime(), span = t1 - t0 || 1;
+  const vals = pts.map((p) => p.v);
+  const lo = Math.min(...vals, range[0]), hi = Math.max(...vals, range[1]), vspan = hi - lo || 1;
+  const x = (t: number) => PAD.l + ((t - t0) / span) * (W - PAD.l - PAD.r);
+  const y = (v: number) => PAD.t + (1 - (v - lo) / vspan) * (H - PAD.t - PAD.b);
+
+  const segments: string[] = [];
+  let cur: string[] = [];
+  pts.forEach((p, i) => {
+    if (i && p.ts.getTime() - pts[i - 1].ts.getTime() > GAP_MS) {
+      segments.push(cur.join(" "));
+      cur = [];
+    }
+    cur.push(`${x(p.ts.getTime()).toFixed(1)},${y(p.v).toFixed(1)}`);
+  });
+  segments.push(cur.join(" "));
+  const time = (d: Date) => d.toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit" });
+  const last = pts[pts.length - 1];
+
+  return (
+    <div className="card chart">
+      <div className="row" style={{ margin: 0 }}>
+        <span className="label">{label}</span>
+        <span className="meta">{fmt(last.v)} {unit}</span>
+      </div>
+      <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label={`${label}: ${fmt(last.v)} ${unit}`}>
+        <rect x={PAD.l} y={y(range[1])} width={W - PAD.l - PAD.r} height={Math.max(0, y(range[0]) - y(range[1]))} className="band" />
+        <line x1={PAD.l} y1={H - PAD.b} x2={W - PAD.r} y2={H - PAD.b} className="axis" />
+        {segments.map((s, i) => (s.includes(" ") ? <polyline key={i} points={s} className="line" /> : <circle key={i} cx={s.split(",")[0]} cy={s.split(",")[1]} r="2" className="dot-pt" />))}
+        <text x={PAD.l - 4} y={PAD.t + 8} textAnchor="end" className="tick">{fmt(hi)}</text>
+        <text x={PAD.l - 4} y={H - PAD.b} textAnchor="end" className="tick">{fmt(lo)}</text>
+        <text x={PAD.l} y={H - 5} className="tick">{time(pts[0].ts)}</text>
+        <text x={W - PAD.r} y={H - 5} textAnchor="end" className="tick">{time(last.ts)}</text>
+      </svg>
+    </div>
+  );
+}
