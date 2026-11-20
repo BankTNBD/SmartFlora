@@ -184,11 +184,12 @@ class PermanentError(Exception):
 
 
 class FirestoreSink:
-    """Writes frames as gateways/{gateway_id}/nodes/{node_id} (latest + status) and gateways/{gateway_id}/readings/{frame_id}.
+    """Writes frames as gateways/{gateway_id}/nodes/{node_id} (latest + status) and its history
+    gateways/{gateway_id}/nodes/{node_id}/readings/{frame_id}.
 
-    A gateway is the grouping unit (one greenhouse). Each node keeps its own latest sample, so several nodes under
-    one gateway never overwrite each other and a dashboard merges them. The gateway document itself is only created
-    empty: its name, plant, mode and switches belong to the dashboard.
+    A gateway is the grouping unit (one greenhouse) and a node is one pot. The gateway only ever writes `latest` and
+    `status` on a node document and creates the gateway document empty: `name`, `layout` and `config` (plant, ranges)
+    belong to the dashboard and are never touched here.
     """
 
     def __init__(self, gateway_id, key_file=None, db=None):
@@ -212,7 +213,7 @@ class FirestoreSink:
             node = self.gateway.collection("nodes").document(p["node_id"])
             if f["type"] == "telemetry":
                 data = {"ts": ts, "node_id": p["node_id"], "readings": p["readings"], "faults": p["faults"]}
-                batch.set(self.gateway.collection("readings").document(f["id"]), data)
+                batch.set(node.collection("readings").document(f["id"]), data)
                 # A field-path merge replaces `latest` as a whole; a plain merge would keep readings of a
                 # sensor that has since disappeared from the node's samples.
                 batch.set(node, {"latest": data}, merge=["latest"])

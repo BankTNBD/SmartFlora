@@ -19,9 +19,9 @@ to it. `gateway_id` is `gw-` plus the 12 hex digits of the Pi's MAC address, set
 
 | Path | Written by the gateway |
 |---|---|
-| `gateways/{gateway_id}` | Created empty once; its `name`, `plant`, `mode`, `pump` and `fan` belong to the dashboard |
-| `gateways/{gateway_id}/nodes/{node_id}` | `latest` (`ts`, `node_id`, `readings`, `faults`; replaced whole each time) and `status` (`state`, `ts`), one document per node |
-| `gateways/{gateway_id}/readings/{frame_id}` | One document per uploaded sample, for sparklines and CSV export |
+| `gateways/{gateway_id}` | Created empty once; its `name` and `layout` belong to the dashboard |
+| `gateways/{gateway_id}/nodes/{node_id}` | One document per node (one pot): `latest` (`ts`, `node_id`, `readings`, `faults`; replaced whole each time) and `status` (`state`, `ts`). Its `config` (name, plant, optimal ranges) belongs to the dashboard |
+| `gateways/{gateway_id}/nodes/{node_id}/readings/{frame_id}` | One document per uploaded sample of that node, for the history charts and CSV export |
 
 Each node keeps its own `latest`, so several nodes under one gateway do not overwrite each other. A reader merges them:
 the newest non-null value of each field from the nodes that are online and recent.

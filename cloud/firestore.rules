@@ -1,20 +1,72 @@
 rules_version = '2';
-// DEMO rules: anyone can read gateway data, nobody can write from a client.
-// The gateway writes with a service account, which bypasses these rules.
-// Tighten the read rules (e.g. require sign-in) before the dashboard is used with real customers.
+// Dashboard users sign in with Google and must be on the allowlist: a document allowed_users/{email} (lower-case
+// email as the document id, created by hand in the Firebase console).
+//
+// Clients may only change what the dashboard owns:
+//   gateways/{gw}              name, layout          (greenhouse name, order of its pots)
+//   gateways/{gw}/nodes/{node} config                (pot name, plant, optimal ranges)
+// Everything else, including all sensor data, is written by the gateway with a service account, which bypasses
+// these rules.
 service cloud.firestore {
   match /databases/{database}/documents {
+    function allowed() {
+      return request.auth != null
+        && request.auth.token.email_verified == true
+        && exists(/databases/$(database)/documents/allowed_users/$(request.auth.token.email));
+    }
+
+    // Only these fields may change in a client update.
+    function onlyChanges(keys) {
+      return request.resource.data.diff(resource.data).affectedKeys().hasOnly(keys);
+    }
+
+    function validGateway(d) {
+      return (!('name' in d) || (d.name is string && d.name.size() <= 24))
+        && (!('layout' in d) || (d.layout is list && d.layout.size() <= 50));
+    }
+
+    // A range is absent or [min, max] with min < max inside the sensor's limits.
+    function validRange(r, key, lo, hi) {
+      return !(key in r)
+        || (r[key] is list && r[key].size() == 2 && r[key][0] is number && r[key][1] is number
+            && r[key][0] >= lo && r[key][1] <= hi && r[key][0] < r[key][1]);
+    }
+
+    function validConfig(c) {
+      return c is map
+        && c.keys().hasOnly(['name', 'plant', 'ranges'])
+        && (!('name' in c) || (c.name is string && c.name.size() <= 24))
+        && (!('plant' in c) || c.plant in ['Tomato', 'Basil', 'Lettuce', 'Chili pepper'])
+        && (!('ranges' in c) || (
+          c.ranges is map
+          && c.ranges.keys().hasOnly(['soil', 'temp', 'hum', 'lux'])
+          && validRange(c.ranges, 'soil', 0, 100)
+          && validRange(c.ranges, 'temp', -40, 80)
+          && validRange(c.ranges, 'hum', 0, 100)
+          && validRange(c.ranges, 'lux', 0, 131068)));
+    }
+
     match /gateways/{gateway} {
-      allow read: if true;
-      allow write: if false;
+      allow read: if allowed();
+      allow update: if allowed() && onlyChanges(['name', 'layout']) && validGateway(request.resource.data);
+      allow create, delete: if false;
+
       match /nodes/{node} {
-        allow read: if true;
-        allow write: if false;
+        allow read: if allowed();
+        allow update: if allowed() && onlyChanges(['config'])
+          && (!('config' in request.resource.data) || validConfig(request.resource.data.config));
+        allow create, delete: if false;
+
+        match /readings/{reading} {
+          allow read: if allowed();
+          allow write: if false;
+        }
       }
-      match /readings/{reading} {
-        allow read: if true;
-        allow write: if false;
-      }
+    }
+
+    // The allowlist itself is managed in the console only.
+    match /allowed_users/{email} {
+      allow read, write: if false;
     }
   }
 }
