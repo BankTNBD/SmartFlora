@@ -17,3 +17,6 @@ key_file = "/etc/smartflora/firebase-key.json"
 # At most one telemetry sample per node is uploaded this often. Each upload costs 2 Firestore writes, and the
 # free quota is 20,000 writes/day: 30 s is about 5,800/day per node.
 telemetry_interval_s = 30
+# At most one picture per pot camera is uploaded this often (1 write each; the newest replaces the last one).
+# 60 s is 1,440 writes/day per camera.
+image_interval_s = 60

@@ -94,3 +94,6 @@ html{scroll-behavior:smooth;scroll-padding-top:70px}
 .chart .axis{stroke:var(--border);stroke-width:1}
 .chart .tick{fill:var(--muted);font-size:10px}
 .tile .label{text-transform:none;letter-spacing:0}
+
+.shot { margin: 0 0 16px; max-width: 520px; }
+.shot img { display: block; width: 100%; height: auto; border-radius: 8px; margin: 8px 0; background: #0001; }

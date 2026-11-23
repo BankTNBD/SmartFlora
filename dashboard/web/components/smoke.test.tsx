@@ -14,6 +14,7 @@ vi.mock("@/lib/farm", () => ({
     ] },
     events: [], error: null,
   }),
+  useCamera: () => ({ src: "data:image/jpeg;base64,/9j/2Q==", ts }),
   useHistory: () => ({ samples: [{ ts: new Date(Date.now() - 60000), readings: { soil_moisture_pct: 58 } }, { ts, readings: { soil_moisture_pct: 60 } }], error: null }),
 }));
 
@@ -27,6 +28,8 @@ describe("Dashboard smoke render", () => {
     expect(html).toContain("Pot B");
     expect(html.lastIndexOf("Pot B")).toBeLessThan(html.lastIndexOf("โหระพา")); // saved layout puts node-b before node-a
     expect(html).toContain("ประวัติเซนเซอร์");
+    expect(html).toContain("ภาพกระถาง");
+    expect(html).toContain("data:image/jpeg;base64,/9j/2Q==");
     expect(html).not.toContain("DEMO");
     expect(html).not.toContain("กล้อง");
   });

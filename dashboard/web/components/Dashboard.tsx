@@ -2,7 +2,7 @@
 import dynamic from "next/dynamic";
 import { useMemo, useState, useSyncExternalStore } from "react";
 import { saveGatewayName, saveLayout, savePlant, savePotName, saveRange } from "@/lib/actions";
-import { type Greenhouse, useGreenhouses, useHistory, usePots } from "@/lib/farm";
+import { type Greenhouse, useCamera, useGreenhouses, useHistory, usePots } from "@/lib/farm";
 import { type Lang, localeOf, translate } from "@/lib/i18n";
 import { METRICS, rangeOf, SPECIES_LIST, toSpecies, type Metric } from "@/lib/model";
 import { badCount, isLive, levelOf, moveBefore, moveBy, orderPots, valueOf, type Pot } from "@/lib/pots";
@@ -51,6 +51,7 @@ export default function Dashboard({ user }: { user: User }) {
   const ordered = (g: Greenhouse) => orderPots(pots[g.id] ?? [], g.layout);
   const ghPots = useMemo(() => (gh ? orderPots(pots[gh.id] ?? [], gh.layout) : []), [gh, pots]);
   const pot = ghPots.find((p) => p.id === curNode) ?? ghPots[0] ?? null;
+  const image = useCamera(gh?.id ?? null, pot?.id ?? null);
   const { samples, error: histError } = useHistory(gh?.id ?? null, pot?.id ?? null, WINDOWS[win]);
 
   const events = useMemo(
@@ -285,6 +286,24 @@ export default function Dashboard({ user }: { user: User }) {
                   {!isLive(pot, now) ? t("never") : badCount(pot, now) === 0 ? t("health_ok") : t("health_n", { n: badCount(pot, now) })}
                 </span>
                 <span className="meta">{t("updated")}: {pot.ts ? pot.ts.toLocaleTimeString(loc) : "—"}</span>
+              </div>
+
+              <div className="card shot">
+                <div className="label">{t("cam_title")}</div>
+                {image ? (
+                  <>
+                    {/* eslint-disable-next-line @next/next/no-img-element -- a data: URL from Firestore, nothing to optimise */}
+                    <img src={image.src} alt={t("cam_title")} />
+                    <div className="meta">
+                      {(() => {
+                        const s = Math.max(0, Math.round((now - image.ts.getTime()) / 1000));
+                        return `${s < 120 ? t("cam_age", { s }) : t("cam_age_min", { m: Math.round(s / 60) })}${s > 300 ? " · " + t("cam_stale") : ""}`;
+                      })()}
+                    </div>
+                  </>
+                ) : (
+                  <div className="meta">{t("cam_none")}</div>
+                )}
               </div>
 
               <div className="grid">

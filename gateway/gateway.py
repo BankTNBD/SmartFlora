@@ -26,6 +26,7 @@ GATEWAY_ID = re.compile(r"^gw-[0-9a-f]{12}$")
 # The repo layout is kept on the Pi (~/gateway next to ~/contracts), so the contract is read from there.
 COMMON_SCHEMA = Path(__file__).resolve().parent.parent / "contracts" / "common" / "common.schema.json"
 BATCH = 100  # frames per Firestore batch (2 writes each, limit 500)
+MAX_IMAGE = 600_000  # bytes; a Firestore document is limited to 1 MiB
 
 
 class Invalid(Exception):
@@ -134,11 +135,15 @@ class Outbox:
 
 
 class Gateway:
-    def __init__(self, outbox, interval_s, spec=None):
+    def __init__(self, outbox, interval_s, spec=None, image_interval_s=60):
         self.spec = spec or Spec()
         self.outbox = outbox
         self.interval_s = interval_s
+        self.image_interval_s = image_interval_s
         self.last_kept = {}  # node_id -> monotonic time of the last telemetry frame queued
+        self.last_image = {}  # node_id -> monotonic time of the last image kept
+        self.images = {}  # node_id -> (ts, jpeg): the newest image not yet uploaded; images skip the outbox
+        self.images_lock = threading.Lock()
         self.now = lambda: datetime.now(timezone.utc)
         self.mono = time.monotonic
 
@@ -148,6 +153,9 @@ class Gateway:
             _, version, node_id, kind = topic.split("/")
             if version != "v1" or not NODE_ID.match(node_id):
                 raise Invalid("unexpected topic")
+            if kind == "image":  # binary JPEG, not JSON
+                self._image(raw, node_id)
+                return
             msg = json.loads(raw)
             if kind == "telemetry":
                 self._telemetry(msg, node_id)
@@ -155,6 +163,26 @@ class Gateway:
                 self._status(msg, node_id)
         except (Invalid, ValueError) as e:  # ValueError covers bad JSON and the topic unpack
             log.warning("dropped %s: %s", topic, e)
+
+    def _image(self, raw, node_id):
+        """The pot's camera (an ESP32-CAM publishing under the pot's node id). Only the newest image is of use, so
+        images are not queued: one waits in memory for the uploader and is replaced by the next, and a lost one is
+        simply dropped."""
+        if not (4 <= len(raw) <= MAX_IMAGE) or raw[:2] != b"\xff\xd8" or raw[-2:] != b"\xff\xd9":
+            raise Invalid(f"not a JPEG of at most {MAX_IMAGE} bytes ({len(raw)} bytes)")
+        now = self.mono()
+        last = self.last_image.get(node_id)
+        if last is not None and now - last < self.image_interval_s:
+            return
+        self.last_image[node_id] = now
+        with self.images_lock:
+            self.images[node_id] = (self.now(), bytes(raw))
+
+    def take_images(self):
+        """The images waiting for upload as [(node_id, ts, jpeg)], emptying the queue."""
+        with self.images_lock:
+            items, self.images = self.images, {}
+        return [(n, ts, jpeg) for n, (ts, jpeg) in items.items()]
 
     def _frame(self, type_, ts, payload):
         return {"id": str(uuid.uuid4()), "type": type_, "ts": iso(ts), "payload": payload}
@@ -225,6 +253,11 @@ class FirestoreSink:
             raise PermanentError(str(e)) from e
         self.created = True
 
+    def write_image(self, node_id, ts, jpeg):
+        """The pot's newest picture, gateways/{gateway_id}/nodes/{node_id}/camera/latest (replaced each time)."""
+        node = self.gateway.collection("nodes").document(node_id)
+        node.collection("camera").document("latest").set({"ts": ts, "node_id": node_id, "jpeg": jpeg})
+
 
 def upload_forever(outbox, sink, stop):
     delay = 1
@@ -246,6 +279,16 @@ def upload_forever(outbox, sink, stop):
         delay = 1
 
 
+def image_forever(gateway, sink, stop):
+    """Upload the newest pot images. A failed upload is dropped: the next picture replaces it anyway."""
+    while not stop.wait(1):
+        for node_id, ts, jpeg in gateway.take_images():
+            try:
+                sink.write_image(node_id, ts, jpeg)
+            except Exception:
+                log.exception("image upload for %s failed; dropped", node_id)
+
+
 def main(config_path):
     with open(config_path, "rb") as f:
         cfg = tomllib.load(f)
@@ -254,7 +297,8 @@ def main(config_path):
         sys.exit('gateway_id in the config must look like "gw-" plus the 12 hex digits of this Pi\'s MAC address')
 
     outbox = Outbox(cfg["outbox_path"])
-    gateway = Gateway(outbox, cfg["upload"]["telemetry_interval_s"])
+    up = cfg["upload"]
+    gateway = Gateway(outbox, up["telemetry_interval_s"], image_interval_s=up.get("image_interval_s", 60))
     sink = FirestoreSink(gateway_id, key_file=cfg["firebase"]["key_file"])
     m = cfg["mqtt"]
 
@@ -266,7 +310,7 @@ def main(config_path):
     def on_connect(c, userdata, flags, reason_code, properties):
         log.info("MQTT connected: %s", reason_code)
         if not reason_code.is_failure:
-            c.subscribe([("smartflora/v1/+/telemetry", 1), ("smartflora/v1/+/status", 1)])
+            c.subscribe([("smartflora/v1/+/telemetry", 1), ("smartflora/v1/+/status", 1), ("smartflora/v1/+/image", 0)])
 
     client.on_connect = on_connect
     client.on_message = lambda c, u, msg: gateway.handle(msg.topic, msg.payload)  # acked when this returns
@@ -274,6 +318,7 @@ def main(config_path):
     client.loop_start()
 
     stop = threading.Event()
+    threading.Thread(target=image_forever, args=(gateway, sink, stop), daemon=True).start()
     signal.signal(signal.SIGTERM, lambda *_: stop.set())
     signal.signal(signal.SIGINT, lambda *_: stop.set())
     try:

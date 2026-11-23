@@ -21,6 +21,7 @@ to it. `gateway_id` is `gw-` plus the 12 hex digits of the Pi's MAC address, set
 |---|---|
 | `gateways/{gateway_id}` | Created empty once; its `name` and `layout` belong to the dashboard |
 | `gateways/{gateway_id}/nodes/{node_id}` | One document per node (one pot): `latest` (`ts`, `node_id`, `readings`, `faults`; replaced whole each time) and `status` (`state`, `ts`). Its `config` (name, plant, optimal ranges) belongs to the dashboard |
+| `gateways/{gateway_id}/nodes/{node_id}/camera/latest` | The pot's newest picture from its ESP32-CAM: `ts`, `node_id`, `jpeg` (bytes, replaced each time; written directly, not through the outbox) |
 | `gateways/{gateway_id}/nodes/{node_id}/readings/{frame_id}` | One document per uploaded sample of that node, for the history charts and CSV export |
 
 Each node keeps its own `latest`, so several nodes under one gateway do not overwrite each other. A reader merges them:
@@ -41,4 +42,4 @@ Downlink (WebSocket commands and config) and the `control_state` / `result` fram
 
 4. `sudo systemctl start smartflora-gateway`, then `journalctl -u smartflora-gateway -f`.
 
-At the default 30 s upload interval each node costs about 5,800 Firestore writes a day (the free quota is 20,000).
+At the default 30 s upload interval each node costs about 5,800 Firestore writes a day (the free quota is 20,000). A pot camera adds 1,440 a day at the default `image_interval_s = 60`.

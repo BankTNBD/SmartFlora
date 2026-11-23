@@ -1,0 +1,14 @@
+// Copy to secrets.h (git-ignored) and fill in. Not committed because it holds credentials.
+#pragma once
+
+#define WIFI_SSID "your-wifi-name"
+#define WIFI_PASSWORD "your-wifi-password"
+
+// Gateway IP address (give the Pi a fixed IP, e.g. a DHCP reservation on the router).
+#define MQTT_HOST "192.168.1.50"
+#define MQTT_USER "smartflora"
+#define MQTT_PASSWORD "your-mqtt-password"
+
+// The pot this camera watches: the node id of that pot's sensor node ("node-" + 12 hex digits, printed on the
+// node's serial output and shown in the dashboard's pot id). Pictures are published under this id.
+#define POT_NODE_ID "node-000000000000"
