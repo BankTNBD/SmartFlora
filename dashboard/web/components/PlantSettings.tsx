@@ -1,6 +1,5 @@
 "use client";
-import { Plus } from "lucide-react";
-import Link from "next/link";
+import { ArrowLeft, Leaf, Plus } from "lucide-react";
 import { useEffect, useId, useMemo, useState } from "react";
 import { deletePlantType, savePlantType, type PlantTypeInput } from "@/lib/actions";
 import { useGreenhouses, usePlantTypes, usePots } from "@/lib/farm";
@@ -251,9 +250,13 @@ export default function PlantSettings({ user }: { user: User }) {
 
   return (
     <>
-      <AppHeader user={user}>
-        <Link href="/">{t("nav_back")}</Link>
-      </AppHeader>
+      <AppHeader
+        user={user}
+        links={[
+          { href: "/", label: t("nav_back"), icon: ArrowLeft },
+          { href: "/plants", label: t("nav_plants"), icon: Leaf },
+        ]}
+      />
       <main className="mx-auto max-w-[1280px] px-4 pb-16">
         <div className="pt-11 pb-5">
           <h1 className="text-[clamp(2rem,6vw,3.2rem)] leading-[1.1] font-bold">{t("pt_title")}</h1>

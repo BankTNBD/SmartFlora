@@ -1,5 +1,5 @@
 "use client";
-import { ChevronLeft, ChevronRight, ChevronDown, GripVertical, X } from "lucide-react";
+import { Box, ChevronLeft, ChevronRight, ChevronDown, GripVertical, LayoutDashboard, Leaf, Sprout, X } from "lucide-react";
 import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useMemo, useState, useSyncExternalStore } from "react";
@@ -26,6 +26,7 @@ import { badCount, isLive, levelOf, moveBefore, moveBy, orderPots, valueOf, type
 import { useSettings } from "@/lib/settings";
 import { cn } from "@/lib/utils";
 import AppHeader from "./AppHeader";
+import Brand from "./Brand";
 import HistoryChart from "./HistoryChart";
 import RangeEditor from "./RangeEditor";
 import Section from "./Section";
@@ -175,7 +176,7 @@ export default function Dashboard({ user, initialPotId = null }: { user: User; i
   if (denied)
     return (
       <main className="mx-auto max-w-[520px] px-4 pt-20">
-        <div className="mb-4 text-xl font-bold text-primary">🌱 SmartFlora</div>
+        <Brand className="mb-4" />
         <Card>
           <CardHeader><CardTitle className="text-xl">{t("no_access_title")}</CardTitle></CardHeader>
           <CardContent className="space-y-3">
@@ -296,12 +297,15 @@ export default function Dashboard({ user, initialPotId = null }: { user: User; i
 
   return (
     <>
-      <AppHeader user={user}>
-        <a href="#overview">{t("nav_overview")}</a>
-        <a href="#farm3d">{t("nav_3d")}</a>
-        <a href="#detail">{t("nav_detail")}</a>
-        <Link href="/plants">{t("nav_plants")}</Link>
-      </AppHeader>
+      <AppHeader
+        user={user}
+        links={[
+          { href: "#overview", label: t("nav_overview"), icon: LayoutDashboard },
+          { href: "#farm3d", label: t("nav_3d"), icon: Box },
+          { href: "#detail", label: t("nav_detail"), icon: Sprout },
+          { href: "/plants", label: t("nav_plants"), icon: Leaf },
+        ]}
+      />
 
       <main className="mx-auto max-w-[1280px] px-4 pb-16">
         <div className="pt-11 pb-5">

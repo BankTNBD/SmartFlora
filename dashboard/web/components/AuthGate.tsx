@@ -1,5 +1,6 @@
 "use client";
 import { useState, type ReactNode } from "react";
+import Brand from "./Brand";
 import Dashboard from "./Dashboard";
 import PlantSettings from "./PlantSettings";
 import { Alert } from "@/components/ui/alert";
@@ -20,7 +21,7 @@ export default function AuthGate({ view = "dashboard" }: { view?: "dashboard" | 
 
   const screen = (title: string | null, body: ReactNode) => (
     <main className="mx-auto max-w-[520px] px-4 pt-20">
-      <div className="mb-4 text-xl font-bold text-primary">🌱 SmartFlora</div>
+      <Brand className="mb-4" />
       <Card>
         {title && <CardHeader><CardTitle className="text-xl">{title}</CardTitle></CardHeader>}
         <CardContent className="space-y-3">{body}</CardContent>
