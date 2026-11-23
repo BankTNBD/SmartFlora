@@ -1,36 +1,70 @@
 import { renderToString } from "react-dom/server";
+import type { ReactElement } from "react";
 import { describe, expect, it, vi } from "vitest";
+import { TooltipProvider } from "@/components/ui/tooltip";
 
 vi.mock("next/dynamic", () => ({ default: () => () => null }));
 vi.mock("@/lib/firebase", () => ({ db: null, auth: null, configured: true }));
-vi.mock("@/lib/actions", () => ({ saveGatewayName: vi.fn(), saveLayout: vi.fn(), savePlant: vi.fn(), savePotName: vi.fn(), saveRange: vi.fn() }));
+vi.mock("@/lib/actions", () => ({ saveGatewayName: vi.fn(), saveLayout: vi.fn(), savePlant: vi.fn(), saveArchived: vi.fn(), savePlantType: vi.fn(), deletePlantType: vi.fn(), savePotName: vi.fn(), saveRange: vi.fn() }));
 const ts = new Date();
-vi.mock("@/lib/farm", () => ({
-  useGreenhouses: () => ({ greenhouses: [{ id: "gw-e45f011b7cc8", suffix: "7CC8", name: "Test house", layout: ["node-b"] }], events: [{ ts: new Date(), kind: "connected", n: 1 }], error: null }),
+const mint = {
+  id: "mint1", name: { th: "สะระแหน่", en: "" }, ranges: { soil: [40, 60], temp: [10, 35], hum: [50, 80], lux: [5000, 20000] },
+  model: { shape: "herb", leaf: "#2e7d32", fruit: "#2e7d32" },
+};
+vi.mock("@/lib/farm", async () => {
+  const { buildCatalog } = await import("@/lib/plants");
+  return {
+  usePlantTypes: () => ({ types: buildCatalog([mint] as never), error: null }),
+  useGreenhouses: () => ({ greenhouses: [{ id: "gw-e45f011b7cc8", suffix: "7CC8", name: "Test house", layout: ["node-b"] }], events: [{ ts: new Date(), kind: "connected", n: 1 }], error: null, offline: false }),
   usePots: () => ({
     pots: { "gw-e45f011b7cc8": [
-      { id: "node-a", name: null, plant: "Basil", ranges: { soil: [30, 40] }, ts, readings: { soil_moisture_pct: 60, air_temp_c: 25 }, state: "online" },
-      { id: "node-b", name: "Pot B", plant: "Tomato", ranges: {}, ts, readings: null, state: "offline" },
+      { id: "node-a", name: null, plant: "Basil", ranges: { soil: [30, 40] }, archived: false, ts, readings: { soil_moisture_pct: 60, air_temp_c: 25 }, state: "online" },
+      { id: "node-b", name: "Pot B", plant: "Tomato", ranges: {}, archived: false, ts, readings: null, state: "offline" },
+      { id: "node-old", name: "Old test pot", plant: "Basil", ranges: {}, archived: true, ts, readings: null, state: "offline" },
     ] },
     events: [], error: null,
   }),
   useCamera: () => ({ src: "data:image/jpeg;base64,/9j/2Q==", ts }),
   useHistory: () => ({ samples: [{ ts: new Date(Date.now() - 60000), readings: { soil_moisture_pct: 58 } }, { ts, readings: { soil_moisture_pct: 60 } }], error: null }),
-}));
+  };
+});
 
 import Dashboard from "./Dashboard";
+import PlantSettings from "./PlantSettings";
+
+// The app layout provides the tooltip context; so does every render here.
+const render = (el: ReactElement) => renderToString(<TooltipProvider>{el}</TooltipProvider>);
 
 // Renders the signed-in dashboard with fake Firestore data to catch runtime errors that typechecking cannot.
 describe("Dashboard smoke render", () => {
   it("renders pots, ordering, ranges and history", () => {
-    const html = renderToString(<Dashboard user={{ email: "a@b.c", signOut: () => {} }} />);
+    const html = render(<Dashboard user={{ email: "a@b.c", signOut: () => {} }} />);
     expect(html).toContain("Test house");
     expect(html).toContain("Pot B");
-    expect(html.lastIndexOf("Pot B")).toBeLessThan(html.lastIndexOf("โหระพา")); // saved layout puts node-b before node-a
+    const grid = html.slice(html.indexOf("กระถางในโรงเรือนนี้"));
+    expect(grid.indexOf("Pot B")).toBeLessThan(grid.indexOf("โหระพา")); // saved layout puts node-b before node-a
     expect(html).toContain("ประวัติเซนเซอร์");
     expect(html).toContain("ภาพกระถาง");
     expect(html).toContain("data:image/jpeg;base64,/9j/2Q==");
+    expect(html).toContain("กระถางที่ซ่อนไว้ (1)"); // the archived pot is only offered for restoring
+    expect(html).not.toContain("Old test pot"); // no card, alert or log line (the hidden list is collapsed)
     expect(html).not.toContain("DEMO");
     expect(html).not.toContain("กล้อง");
+  });
+
+  it("links to the plant types page", () => {
+    const html = render(<Dashboard user={{ email: "a@b.c", signOut: () => {} }} />);
+    expect(html).toContain('href="/plants"');
+  });
+});
+
+describe("Plant settings page", () => {
+  it("lists the built-in and custom types with their ranges and 3D model options", () => {
+    const html = render(<PlantSettings user={{ email: "a@b.c", signOut: () => {} }} />);
+    for (const name of ["มะเขือเทศ", "โหระพา", "ผักกาดหอม", "พริก", "สะระแหน่"]) expect(html).toContain(name);
+    expect(html).toContain("ค่าเริ่มต้นของระบบ");
+    expect(html).toContain("ลักษณะโมเดล 3 มิติ");
+    expect(html).toContain('value="55"'); // Tomato's soil minimum
+    expect(html).toContain("ใช้อยู่ 1 กระถาง"); // node-a uses Basil
   });
 });

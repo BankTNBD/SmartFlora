@@ -14,7 +14,18 @@ Written by the gateway service ([`gateway/README.md`](../../gateway/README.md)),
 Written by the dashboard (and the only fields the Firestore rules let it change):
 `gateways/{gateway_id}` fields `name` and `layout` (node ids in display order), and
 `gateways/{gateway_id}/nodes/{node_id}` field `config` (`name`, `plant`, `ranges` per metric `soil`/`temp`/`hum`/`lux`).
-A pot's range overrides its plant's default from the design doc; "use plant default" removes the override.
+A pot's range overrides its plant type's range; "use plant default" removes the override.
+
+Plant types (name in Thai/English, 3D model shape and colours, optimal ranges) are edited on the `/plants` page and
+stored as `plant_types/{id}`. The four built-in types (design doc §4.1) work without any document; saving one changes it,
+and "Restore defaults" deletes the document again.
+
+## UI
+
+Tailwind CSS v4 and [shadcn/ui](https://ui.shadcn.com) (Radix, components in `components/ui`, config in
+`components.json`). The White Greenhouse tokens from the design doc are the shadcn theme variables in
+`app/globals.css` (`--primary` is the green, `--warning` and `--destructive` the status colours); change the look there,
+not in components. Add components with `npx shadcn@latest add <name>`.
 
 ## Setup
 
@@ -34,6 +45,13 @@ npm run dev      # http://localhost:3000
 npm test         # unit tests (merging nodes, status levels)
 npm run build && npm start
 ```
+
+## Try it without the real project (Firebase emulator)
+
+Start the emulators (`cd cloud && npx firebase-tools emulators:start --only firestore,auth --project demo-smartflora`),
+then run the app with `NEXT_PUBLIC_FIREBASE_EMULATOR_HOST=127.0.0.1` and fake `NEXT_PUBLIC_FIREBASE_*` values (see
+[`.env.example`](.env.example)). "Sign in with Google" then signs in as `tester@example.com` without a popup, so that
+address needs a document in `allowed_users`.
 
 Drag and drop uses the browser's native drag events, which do not work on touch screens: the arrow buttons on each pot
 card do the same there. The 3D scene shows up to 9 pots per greenhouse.

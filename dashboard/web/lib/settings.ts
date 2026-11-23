@@ -1,7 +1,7 @@
 "use client";
 // Settings only (docs/design/DESIGN.md §4.4): language and selected greenhouse, in localStorage.
 // Storage can be unavailable (private mode), so the latest value is also kept in memory.
-import { useSyncExternalStore } from "react";
+import { useEffect, useSyncExternalStore } from "react";
 import type { Lang } from "./i18n";
 
 const KEY = "sf-web-v1";
@@ -43,6 +43,10 @@ function parse(raw: string | null): Settings {
 export function useSettings(): [Settings, (patch: Partial<Settings>) => void] {
   const raw = useSyncExternalStore(subscribe, read, () => null);
   const settings = parse(raw);
+  // <html lang> follows the chosen language (the server renders "th"), for screen readers and hyphenation.
+  useEffect(() => {
+    document.documentElement.lang = settings.lang;
+  }, [settings.lang]);
   const update = (patch: Partial<Settings>) => {
     memory = JSON.stringify({ ...settings, ...patch });
     try {

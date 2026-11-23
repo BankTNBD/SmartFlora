@@ -1,6 +1,10 @@
 "use client";
 import { useState, type ReactNode } from "react";
 import Dashboard from "./Dashboard";
+import PlantSettings from "./PlantSettings";
+import { Alert } from "@/components/ui/alert";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { signIn, signOut, useSession } from "@/lib/auth";
 import { configured } from "@/lib/firebase";
 import { translate } from "@/lib/i18n";
@@ -8,29 +12,33 @@ import { useSettings } from "@/lib/settings";
 
 // Everything behind sign-in. Whether the account is *allowed* is decided by the Firestore rules; the dashboard shows
 // a "no access" page when they refuse (see Dashboard).
-export default function AuthGate() {
+export default function AuthGate({ view = "dashboard" }: { view?: "dashboard" | "plants" }) {
   const [{ lang }] = useSettings();
   const t = (k: string) => translate(lang, k);
   const session = useSession();
   const [error, setError] = useState<string | null>(null);
 
-  const screen = (body: ReactNode) => (
-    <main className="wrap" style={{ paddingTop: 80, maxWidth: 520 }}>
-      <div className="brand" style={{ marginBottom: 16 }}>🌱 SmartFlora</div>
-      <div className="card">{body}</div>
+  const screen = (title: string | null, body: ReactNode) => (
+    <main className="mx-auto max-w-[520px] px-4 pt-20">
+      <div className="mb-4 text-xl font-bold text-primary">🌱 SmartFlora</div>
+      <Card>
+        {title && <CardHeader><CardTitle className="text-xl">{title}</CardTitle></CardHeader>}
+        <CardContent className="space-y-3">{body}</CardContent>
+      </Card>
     </main>
   );
 
-  if (!configured) return screen(<><h1 style={{ fontSize: "1.3rem" }}>{t("config_missing")}</h1><p className="meta">{t("config_missing_hint")}</p></>);
-  if (session.status === "loading") return screen(<p className="meta">{t("checking_session")}</p>);
+  if (!configured) return screen(t("config_missing"), <p className="text-sm text-muted-foreground">{t("config_missing_hint")}</p>);
+  if (session.status === "loading") return screen(null, <p className="text-sm text-muted-foreground">{t("checking_session")}</p>);
   if (session.status === "signed-out")
     return screen(
+      t("sign_in_title"),
       <>
-        <h1 style={{ fontSize: "1.3rem" }}>{t("sign_in_title")}</h1>
-        <p className="meta">{t("sign_in_desc")}</p>
-        <button className="btn" onClick={async () => setError(await signIn())}>{t("sign_in_btn")}</button>
-        {error && <div className="alert bad" role="alert" style={{ marginTop: 12 }}>{error}</div>}
+        <CardDescription>{t("sign_in_desc")}</CardDescription>
+        <Button variant="outline" onClick={async () => setError(await signIn())}>{t("sign_in_btn")}</Button>
+        {error && <Alert variant="destructive">{error}</Alert>}
       </>,
     );
-  return <Dashboard user={{ email: session.user.email ?? "", signOut: () => void signOut() }} />;
+  const user = { email: session.user.email ?? "", signOut: () => void signOut() };
+  return view === "plants" ? <PlantSettings user={user} /> : <Dashboard user={user} />;
 }

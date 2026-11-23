@@ -1,5 +1,6 @@
 "use client";
 // Line chart of one metric over time, with the optimal range shaded. Plain SVG, no chart library.
+import { Card, CardContent } from "@/components/ui/card";
 import type { Range } from "@/lib/model";
 
 const W = 480, H = 130, PAD = { l: 44, r: 8, t: 8, b: 20 };
@@ -19,10 +20,12 @@ interface Props {
 export default function HistoryChart({ points, range, unit, locale, fmt, label, empty }: Props) {
   if (points.length === 0)
     return (
-      <div className="card">
-        <div className="label">{label}</div>
-        <p className="meta">{empty}</p>
-      </div>
+      <Card size="sm">
+        <CardContent>
+          <div className="text-xs text-muted-foreground">{label}</div>
+          <p className="text-sm text-muted-foreground">{empty}</p>
+        </CardContent>
+      </Card>
     );
 
   // Thin out long histories so the SVG stays light; keep first and last.
@@ -48,20 +51,22 @@ export default function HistoryChart({ points, range, unit, locale, fmt, label, 
   const last = pts[pts.length - 1];
 
   return (
-    <div className="card chart">
-      <div className="row" style={{ margin: 0 }}>
-        <span className="label">{label}</span>
-        <span className="meta">{fmt(last.v)} {unit}</span>
-      </div>
-      <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label={`${label}: ${fmt(last.v)} ${unit}`}>
-        <rect x={PAD.l} y={y(range[1])} width={W - PAD.l - PAD.r} height={Math.max(0, y(range[0]) - y(range[1]))} className="band" />
-        <line x1={PAD.l} y1={H - PAD.b} x2={W - PAD.r} y2={H - PAD.b} className="axis" />
-        {segments.map((s, i) => (s.includes(" ") ? <polyline key={i} points={s} className="line" /> : <circle key={i} cx={s.split(",")[0]} cy={s.split(",")[1]} r="2" className="dot-pt" />))}
-        <text x={PAD.l - 4} y={PAD.t + 8} textAnchor="end" className="tick">{fmt(hi)}</text>
-        <text x={PAD.l - 4} y={H - PAD.b} textAnchor="end" className="tick">{fmt(lo)}</text>
-        <text x={PAD.l} y={H - 5} className="tick">{time(pts[0].ts)}</text>
-        <text x={W - PAD.r} y={H - 5} textAnchor="end" className="tick">{time(last.ts)}</text>
-      </svg>
-    </div>
+    <Card size="sm">
+      <CardContent>
+        <div className="flex items-center justify-between gap-2.5">
+          <span className="text-xs text-muted-foreground">{label}</span>
+          <span className="text-sm text-muted-foreground">{fmt(last.v)} {unit}</span>
+        </div>
+        <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label={`${label}: ${fmt(last.v)} ${unit}`} className="block h-auto w-full">
+          <rect x={PAD.l} y={y(range[1])} width={W - PAD.l - PAD.r} height={Math.max(0, y(range[0]) - y(range[1]))} className="fill-primary opacity-[.12]" />
+          <line x1={PAD.l} y1={H - PAD.b} x2={W - PAD.r} y2={H - PAD.b} className="stroke-border" strokeWidth="1" />
+          {segments.map((s, i) => (s.includes(" ") ? <polyline key={i} points={s} className="fill-none stroke-primary" strokeWidth="2" strokeLinejoin="round" /> : <circle key={i} cx={s.split(",")[0]} cy={s.split(",")[1]} r="2" className="fill-primary" />))}
+          <text x={PAD.l - 4} y={PAD.t + 8} textAnchor="end" className="fill-muted-foreground text-[10px]">{fmt(hi)}</text>
+          <text x={PAD.l - 4} y={H - PAD.b} textAnchor="end" className="fill-muted-foreground text-[10px]">{fmt(lo)}</text>
+          <text x={PAD.l} y={H - 5} className="fill-muted-foreground text-[10px]">{time(pts[0].ts)}</text>
+          <text x={W - PAD.r} y={H - 5} textAnchor="end" className="fill-muted-foreground text-[10px]">{time(last.ts)}</text>
+        </svg>
+      </CardContent>
+    </Card>
   );
 }

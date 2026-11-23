@@ -1,8 +1,9 @@
 "use client";
 import { Bytes, collection, doc, limit, onSnapshot, orderBy, query, Timestamp, where, type DocumentData } from "firebase/firestore";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { db } from "./firebase";
-import { METRICS, toSpecies, validRange, type MetricKey, type Ranges } from "./model";
+import { METRICS, validRange, type MetricKey, type Ranges } from "./model";
+import { buildCatalog, DEFAULT_SPECIES, defaultRanges, toPlantTypeDoc, type PlantTypeDoc } from "./plants";
 import type { Pot, Readings } from "./pots";
 
 /** A greenhouse = one gateway. `name` and `layout` are the dashboard's; the gateway only creates the document. */
@@ -52,12 +53,15 @@ function toRanges(raw: unknown): Ranges {
 }
 
 function toPot(id: string, d: DocumentData): Pot {
+  const plant = typeof d.config?.plant === "string" && d.config.plant ? d.config.plant : DEFAULT_SPECIES;
   const state = d.status?.state === "online" || d.status?.state === "offline" ? d.status.state : null;
   return {
     id,
     name: typeof d.config?.name === "string" && d.config.name ? d.config.name.slice(0, 24) : null,
-    plant: toSpecies(d.config?.plant),
+    plant,
+    plantRanges: defaultRanges(plant), // replaced with the catalog's once it is known
     ranges: toRanges(d.config?.ranges),
+    archived: d.config?.archived === true,
     ts: toDate(d.latest?.ts),
     readings: d.latest?.readings ?? null,
     state,
@@ -69,13 +73,16 @@ export function useGreenhouses() {
   const [greenhouses, setGreenhouses] = useState<Greenhouse[] | null>(null);
   const [events, setEvents] = useState<FarmEvent[]>([]);
   const [error, setError] = useState<FarmError | null>(null);
+  const [fromCache, setFromCache] = useState(false);
   const first = useRef(true);
 
   useEffect(
     () =>
       onSnapshot(
         collection(db, "gateways"),
+        { includeMetadataChanges: true },
         (snap) => {
+          setFromCache(snap.metadata.fromCache); // true while the connection to Firestore is down
           const gs = snap.docs.map((d) => toGreenhouse(d.id, d.data())).sort((a, b) => a.id.localeCompare(b.id));
           if (first.current) {
             first.current = false;
@@ -89,7 +96,7 @@ export function useGreenhouses() {
     [],
   );
 
-  return { greenhouses, events, error };
+  return { greenhouses, events, error, offline: fromCache };
 }
 
 /** The pots (nodes) of the given greenhouses, live, plus node online/offline changes seen since the page opened. */
@@ -128,36 +135,51 @@ export function usePots(gatewayIds: string[]) {
   return { pots, events, error };
 }
 
-/** One pot's samples since `windowMs` ago, oldest first. */
-export function useHistory(gatewayId: string | null, nodeId: string | null, windowMs: number) {
-  const [samples, setSamples] = useState<Sample[]>([]);
-  const [error, setError] = useState<FarmError | null>(null);
+// A 24 h window at one upload per 30 s is about 2,900 samples; keep headroom without letting a query run away.
+const HISTORY_LIMIT = 3000;
+
+/**
+ * One pot's samples in the last `windowMs`, oldest first. `now` slides the window while the page stays open (the query
+ * itself is fixed when subscribed, so it only ever receives new samples). If the query hits its limit, the newest
+ * samples are the ones kept.
+ */
+export function useHistory(gatewayId: string | null, nodeId: string | null, windowMs: number, now: number) {
+  const key = gatewayId && nodeId ? `${gatewayId}/${nodeId}/${windowMs}` : null;
+  // Tagged with the key it was read for, so the previous pot's samples never show under the new one.
+  const [state, setState] = useState<{ key: string; samples: Sample[]; error: FarmError | null }>({ key: "", samples: [], error: null });
 
   useEffect(() => {
-    if (!gatewayId || !nodeId) return;
+    if (!gatewayId || !nodeId || !key) return;
     const since = Timestamp.fromMillis(Date.now() - windowMs);
     const q = query(
       collection(db, "gateways", gatewayId, "nodes", nodeId, "readings"),
       where("ts", ">=", since),
-      orderBy("ts", "asc"),
-      limit(3000),
+      orderBy("ts", "desc"),
+      limit(HISTORY_LIMIT),
     );
     return onSnapshot(
       q,
       (snap) => {
-        setError(null);
-        setSamples(
-          snap.docs.flatMap((d) => {
-            const ts = toDate(d.data().ts);
-            return ts ? [{ ts, readings: (d.data().readings ?? {}) as Readings }] : [];
-          }),
-        );
+        const samples = snap.docs.flatMap((d) => {
+          const ts = toDate(d.data().ts);
+          return ts ? [{ ts, readings: (d.data().readings ?? {}) as Readings }] : [];
+        });
+        setState({ key, samples: samples.reverse(), error: null });
       },
-      (e) => setError(toError(e)),
+      (e) => setState({ key, samples: [], error: toError(e) }),
     );
-  }, [gatewayId, nodeId, windowMs]);
+  }, [key, gatewayId, nodeId, windowMs]);
 
-  return { samples: gatewayId && nodeId ? samples : [], error };
+  const current = state.key === key ? state : null;
+  const samples = useMemo(() => {
+    const all = current?.samples ?? [];
+    if (!now) return all;
+    const from = now - windowMs;
+    const first = all.findIndex((s) => s.ts.getTime() >= from);
+    return first === 0 ? all : first < 0 ? [] : all.slice(first);
+  }, [current, now, windowMs]);
+
+  return { samples, error: current?.error ?? null };
 }
 
 /** A pot's newest picture, from its own ESP32-CAM. */
@@ -185,4 +207,20 @@ export function useCamera(gatewayId: string | null, nodeId: string | null) {
   }, [key, gatewayId, nodeId]);
 
   return state.key === key ? state.image : null;
+}
+
+/** The plant types: the built-ins plus whatever is saved in Firestore. `error` is set when they cannot be read (the built-ins still work). */
+export function usePlantTypes() {
+  const [state, setState] = useState<{ docs: PlantTypeDoc[]; error: FarmError | null }>({ docs: [], error: null });
+  useEffect(
+    () =>
+      onSnapshot(
+        collection(db, "plant_types"),
+        (snap) => setState({ docs: snap.docs.flatMap((d) => toPlantTypeDoc(d.id, d.data()) ?? []), error: null }),
+        (e) => setState({ docs: [], error: toError(e) }),
+      ),
+    [],
+  );
+  const types = useMemo(() => buildCatalog(state.docs), [state.docs]);
+  return { types, error: state.error };
 }

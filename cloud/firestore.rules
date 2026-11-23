@@ -4,7 +4,8 @@ rules_version = '2';
 //
 // Clients may only change what the dashboard owns:
 //   gateways/{gw}              name, layout          (greenhouse name, order of its pots)
-//   gateways/{gw}/nodes/{node} config                (pot name, plant, optimal ranges)
+//   gateways/{gw}/nodes/{node} config                (pot name, plant, optimal ranges, archived)
+//   plant_types/{type}         whole document        (a plant's names, 3D model and optimal ranges)
 // Everything else, including all sensor data, is written by the gateway with a service account, which bypasses
 // these rules.
 service cloud.firestore {
@@ -34,9 +35,11 @@ service cloud.firestore {
 
     function validConfig(c) {
       return c is map
-        && c.keys().hasOnly(['name', 'plant', 'ranges'])
+        && c.keys().hasOnly(['name', 'plant', 'ranges', 'archived'])
         && (!('name' in c) || (c.name is string && c.name.size() <= 24))
-        && (!('plant' in c) || c.plant in ['Tomato', 'Basil', 'Lettuce', 'Chili pepper'])
+        && (!('archived' in c) || c.archived is bool)
+        && (!('plant' in c) || (c.plant is string && (c.plant in ['Tomato', 'Basil', 'Lettuce', 'Chili pepper']
+            || exists(/databases/$(database)/documents/plant_types/$(c.plant)))))
         && (!('ranges' in c) || (
           c.ranges is map
           && c.ranges.keys().hasOnly(['soil', 'temp', 'hum', 'lux'])
@@ -44,6 +47,33 @@ service cloud.firestore {
           && validRange(c.ranges, 'temp', -40, 80)
           && validRange(c.ranges, 'hum', 0, 100)
           && validRange(c.ranges, 'lux', 0, 131068)));
+    }
+
+    // A plant type needs every range, a known 3D shape and #rrggbb colours; names are optional in either language.
+    function validRangeOf(r, key, lo, hi) {
+      return key in r && validRange(r, key, lo, hi);
+    }
+
+    function validPlantType(d) {
+      return d.keys().hasOnly(['name', 'ranges', 'model'])
+        && d.name is map && d.name.keys().hasOnly(['th', 'en'])
+        && (!('th' in d.name) || (d.name.th is string && d.name.th.size() <= 24))
+        && (!('en' in d.name) || (d.name.en is string && d.name.en.size() <= 24))
+        && d.ranges is map && d.ranges.keys().hasOnly(['soil', 'temp', 'hum', 'lux'])
+        && validRangeOf(d.ranges, 'soil', 0, 100)
+        && validRangeOf(d.ranges, 'temp', -40, 80)
+        && validRangeOf(d.ranges, 'hum', 0, 100)
+        && validRangeOf(d.ranges, 'lux', 0, 131068)
+        && d.model is map && d.model.keys().hasOnly(['shape', 'leaf', 'fruit'])
+        && d.model.shape in ['fruiting', 'pod', 'herb', 'rosette']
+        && d.model.leaf is string && d.model.leaf.matches('^#[0-9a-fA-F]{6}$')
+        && d.model.fruit is string && d.model.fruit.matches('^#[0-9a-fA-F]{6}$');
+    }
+
+    match /plant_types/{type} {
+      allow read: if allowed();
+      allow create, update: if allowed() && type.size() <= 40 && validPlantType(request.resource.data);
+      allow delete: if allowed();
     }
 
     match /gateways/{gateway} {

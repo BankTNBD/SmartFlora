@@ -1,13 +1,15 @@
 // Pure logic for pots (one pot = one sensor node) and their order in a greenhouse (one gateway).
-import { level, METRICS, rangeOf, type Level, type Metric, type Ranges, type Species, STALE_MS } from "./model";
+import { level, METRICS, rangeOf, type FullRanges, type Level, type Metric, type Ranges, STALE_MS } from "./model";
 
 export type Readings = Record<string, number | null>;
 
 export interface Pot {
   id: string; // node_id
   name: string | null; // config.name
-  plant: Species; // config.plant
+  plant: string; // config.plant: the id of a plant type (see plants.ts)
+  plantRanges: FullRanges; // that plant type's ranges, filled in from the catalog
   ranges: Ranges; // config.ranges: per-metric overrides of the plant's defaults
+  archived: boolean; // config.archived: hidden from the dashboard (a node that was removed or was only a test)
   ts: Date | null; // when `readings` were taken
   readings: Readings | null;
   state: "online" | "offline" | null;
@@ -18,7 +20,7 @@ export const isLive = (p: Pot, now: number) => p.state !== "offline" && !!p.ts &
 
 export const valueOf = (p: Pot, m: Metric, now: number): number | null => (isLive(p, now) ? (p.readings?.[m.field] ?? null) : null);
 
-export const levelOf = (p: Pot, m: Metric, now: number): Level | null => level(rangeOf(p.plant, p.ranges, m.k), valueOf(p, m, now));
+export const levelOf = (p: Pot, m: Metric, now: number): Level | null => level(rangeOf(p, m.k), valueOf(p, m, now));
 
 /** Number of metrics currently out of range. */
 export const badCount = (p: Pot, now: number) =>
