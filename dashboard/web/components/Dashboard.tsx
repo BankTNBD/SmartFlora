@@ -1,5 +1,5 @@
 "use client";
-import { ChevronLeft, ChevronRight, ChevronDown, GripVertical } from "lucide-react";
+import { ChevronLeft, ChevronRight, ChevronDown, GripVertical, X } from "lucide-react";
 import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useMemo, useState, useSyncExternalStore } from "react";
@@ -12,6 +12,7 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/component
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { ScrollArea } from "@/components/ui/scroll-area";
+import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
@@ -41,6 +42,15 @@ const subscribeClock = (cb: () => void) => {
 const clockNow = () => Math.floor(Date.now() / 15_000) * 15_000;
 const useNow = () => useSyncExternalStore(subscribeClock, clockNow, () => 0);
 
+// Wide screens dock the pot panel beside the 3D scene; narrower ones slide it in over the page.
+const WIDE = "(min-width: 1024px)";
+const subscribeWide = (cb: () => void) => {
+  const m = window.matchMedia(WIDE);
+  m.addEventListener("change", cb);
+  return () => m.removeEventListener("change", cb);
+};
+const useWide = () => useSyncExternalStore(subscribeWide, () => window.matchMedia(WIDE).matches, () => true);
+
 const WINDOWS = { "1h": 3_600_000, "6h": 21_600_000, "24h": 86_400_000 } as const;
 type WindowKey = keyof typeof WINDOWS;
 
@@ -59,8 +69,11 @@ interface User {
   signOut: () => void;
 }
 
-export default function Dashboard({ user }: { user: User }) {
-  const [{ lang, curId, curNode }, update] = useSettings();
+/** `initialPotId` opens the panel of that pot right away (a link to a pot, or a test). */
+export default function Dashboard({ user, initialPotId = null }: { user: User; initialPotId?: string | null }) {
+  const [{ lang, curId }, update] = useSettings();
+  const wide = useWide();
+  const [selected, setSelected] = useState<string | null>(initialPotId); // the pot whose panel is open
   const now = useNow();
   const { greenhouses, events: ghEvents, error: ghError, offline } = useGreenhouses();
   const list: Greenhouse[] = useMemo(() => greenhouses ?? [], [greenhouses]);
@@ -82,7 +95,7 @@ export default function Dashboard({ user }: { user: User }) {
   const ordered = (g: Greenhouse) => orderPots(pots[g.id] ?? [], g.layout).filter((p) => !p.archived);
   const ghPots = useMemo(() => (gh ? orderPots(pots[gh.id] ?? [], gh.layout).filter((p) => !p.archived) : []), [gh, pots]);
   const ghArchived = useMemo(() => (gh ? (pots[gh.id] ?? []).filter((p) => p.archived).sort((a, b) => a.id.localeCompare(b.id)) : []), [gh, pots]);
-  const pot = ghPots.find((p) => p.id === curNode) ?? ghPots[0] ?? null;
+  const pot = ghPots.find((p) => p.id === selected) ?? null;
   const image = useCamera(gh?.id ?? null, pot?.id ?? null);
   const { samples, error: histError } = useHistory(gh?.id ?? null, pot?.id ?? null, WINDOWS[win], now);
 
@@ -150,7 +163,10 @@ export default function Dashboard({ user }: { user: User }) {
     setTimeout(() => URL.revokeObjectURL(a.href), 1000);
   };
 
-  const select = (gid: string, nid: string | null) => update({ curId: gid, curNode: nid });
+  const select = (gid: string, nid: string | null) => {
+    update({ curId: gid });
+    setSelected(nid);
+  };
   const reorder = (next: string[]) => {
     if (gh && next !== order) run(saveLayout(gh.id, next));
   };
@@ -174,6 +190,110 @@ export default function Dashboard({ user }: { user: User }) {
   const healthText = (p: Pot) => (!isLive(p, now) ? t("offline") : badCount(p, now) === 0 ? t("health_ok") : t("health_n", { n: badCount(p, now) }));
   const plantOptions = [...(types.some((x) => x.id === pot?.plant) || !pot ? [] : [{ id: pot.plant, label: spName(pot) }]), ...types.map((x) => ({ id: x.id, label: plantName(types, x.id, lang, (id) => t("sp_" + id)) }))];
 
+  // Everything about the selected pot: name, plant, status, camera, readings with their ranges, and history.
+  const panel = gh && pot ? (
+    <div className="space-y-4">
+      <div className="flex items-start justify-between gap-2">
+        <div className="min-w-0">
+          <h3 className="truncate text-[1.15rem] font-bold">{potName(pot)}</h3>
+          <div className="text-sm text-muted-foreground">{spName(pot)}</div>
+        </div>
+        {wide && <Button type="button" variant="ghost" size="icon-sm" aria-label={t("dismiss")} onClick={() => setSelected(null)}><X /></Button>}
+      </div>
+      <div className="flex flex-wrap items-center gap-2">
+        <Badge variant={isLive(pot, now) ? "ok" : "off"}>{isLive(pot, now) ? t("live") : t("offline")}</Badge>
+        <Badge variant={healthOf(pot)}>{!isLive(pot, now) ? t("never") : healthText(pot)}</Badge>
+        <span className="text-sm text-muted-foreground">{t("updated")}: {pot.ts ? pot.ts.toLocaleTimeString(loc) : "—"}</span>
+      </div>
+
+      <div className="grid gap-3 sm:grid-cols-2">
+        <div className="flex flex-col gap-1.5">
+          <Label htmlFor="pot-name">{t("pot_name")}</Label>
+          <Input
+            id="pot-name" key={pot.id + (pot.name ?? "")} defaultValue={pot.name ?? ""} placeholder={`${t("pot")} ${potTag(pot)}`} maxLength={24}
+            onBlur={(e) => { if (e.target.value.trim() !== (pot.name ?? "")) run(savePotName(gh.id, pot.id, e.target.value)); }}
+            onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); }}
+          />
+        </div>
+        <div className="flex flex-col gap-1.5">
+          <Label htmlFor="pot-crop">{t("crop")}</Label>
+          <Select value={pot.plant} onValueChange={(v) => run(savePlant(gh.id, pot.id, v))}>
+            <SelectTrigger id="pot-crop" className="w-full"><SelectValue /></SelectTrigger>
+            <SelectContent>
+              {plantOptions.map((o) => <SelectItem key={o.id} value={o.id}>{o.label}</SelectItem>)}
+            </SelectContent>
+          </Select>
+        </div>
+      </div>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <Link className="text-sm text-muted-foreground hover:text-primary" href="/plants">{t("pt_manage")}</Link>
+        <Button type="button" variant="outline" size="sm" title={t("archive_hint")} onClick={() => run(saveArchived(gh.id, pot.id, true))}>{t("archive")}</Button>
+      </div>
+
+      <Card size="sm">
+        <CardHeader><CardTitle className="text-xs font-normal text-muted-foreground">{t("cam_title")}</CardTitle></CardHeader>
+        <CardContent>
+          {image ? (
+            <>
+              {/* eslint-disable-next-line @next/next/no-img-element -- a data: URL from Firestore, nothing to optimise */}
+              <img src={image.src} alt={t("cam_title")} className="block h-auto w-full rounded-lg bg-black/5" />
+              <div className="mt-2 text-sm text-muted-foreground">
+                {(() => {
+                  const sec = Math.max(0, Math.round((now - image.ts.getTime()) / 1000));
+                  return `${sec < 120 ? t("cam_age", { s: sec }) : t("cam_age_min", { m: Math.round(sec / 60) })}${sec > 300 ? " · " + t("cam_stale") : ""}`;
+                })()}
+              </div>
+            </>
+          ) : (
+            <div className="text-sm text-muted-foreground">{t("cam_none")}</div>
+          )}
+        </CardContent>
+      </Card>
+
+      <div className="grid gap-3 sm:grid-cols-2">
+        {METRICS.map((m) => {
+          const v = valueOf(pot, m, now), l = levelOf(pot, m, now), r = rangeOf(pot, m.k);
+          return (
+            <Card key={m.k} size="sm">
+              <CardContent>
+                <div className="text-xs text-muted-foreground">{t("m_" + m.k)}</div>
+                <div className="my-0.5 text-[1.75rem] leading-tight font-bold">{v === null ? "—" : fmt(m, v)}<small className="text-sm font-normal text-muted-foreground"> {m.unit}</small></div>
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                  <Badge variant={l === "ok" ? "ok" : l === null ? "off" : "warn"}>{t(l === null ? "st_none" : "st_" + l)}</Badge>
+                  <span className="text-xs text-muted-foreground">{t("optimal")} {range(lang, r)} {m.unit}</span>
+                </div>
+                <RangeEditor
+                  key={pot.id + m.k + r.join("-")} metric={m} range={r} custom={!!pot.ranges[m.k]} t={t} locale={loc}
+                  onSave={(next) => run(saveRange(gh.id, pot.id, m.k, next))}
+                />
+              </CardContent>
+            </Card>
+          );
+        })}
+      </div>
+
+      <div>
+        <h3 className="mb-2 text-[1.05rem] font-bold">{t("hist_title")}</h3>
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+          <ToggleGroup type="single" variant="outline" size="sm" value={win} onValueChange={(v) => v && setWin(v as WindowKey)} aria-label={t("hist_title")}>
+            {(Object.keys(WINDOWS) as WindowKey[]).map((k) => <ToggleGroupItem key={k} value={k}>{t("hist_" + k)}</ToggleGroupItem>)}
+          </ToggleGroup>
+          <Button variant="outline" size="sm" onClick={exportCsv} disabled={samples.length === 0}>{t("export")}</Button>
+        </div>
+        <p className="mb-3 text-sm text-muted-foreground">{t("hist_points", { n: samples.length })}</p>
+        {histError && !histError.denied && <Alert variant="destructive" className="mb-3">{t("conn_error", { e: histError.message })}</Alert>}
+        <div className="grid gap-3">
+          {METRICS.map((m) => (
+            <HistoryChart
+              key={m.k} points={series[m.k]} range={rangeOf(pot, m.k)} unit={m.unit} locale={loc}
+              fmt={(v) => fmt(m, v)} label={t("m_" + m.k)} empty={t("hist_none")}
+            />
+          ))}
+        </div>
+      </div>
+    </div>
+  ) : null;
+
   return (
     <>
       <AppHeader user={user}>
@@ -183,7 +303,7 @@ export default function Dashboard({ user }: { user: User }) {
         <Link href="/plants">{t("nav_plants")}</Link>
       </AppHeader>
 
-      <main className="mx-auto max-w-[1080px] px-4 pb-16">
+      <main className="mx-auto max-w-[1280px] px-4 pb-16">
         <div className="pt-11 pb-5">
           <h1 className="text-[clamp(2rem,6vw,3.2rem)] leading-[1.1] font-bold">{t("hero_title")}</h1>
           <p className="mt-2 max-w-[60ch] text-[1.05rem] text-muted-foreground">{t("hero_desc")}</p>
@@ -219,7 +339,7 @@ export default function Dashboard({ user }: { user: User }) {
           <Card className="mt-3.5">
             <CardHeader><CardTitle>{t("alerts_title")}</CardTitle></CardHeader>
             <CardContent>
-              <div className="grid gap-1.5" role="list" aria-live="polite">
+              <div className="grid max-h-72 gap-1.5 overflow-y-auto pr-1" role="list" aria-live="polite">
                 {alerts.length
                   ? alerts.map((a) => <Alert key={a.key} role="listitem" variant={ALERT_VARIANT[a.status]}><div>{a.body}</div></Alert>)
                   : <Alert role="listitem" variant="success">{t("alerts_none")}</Alert>}
@@ -229,49 +349,52 @@ export default function Dashboard({ user }: { user: User }) {
         </Section>
 
         <Section id="farm3d" title={t("d3_title")}>
-          <Greenhouse3D
-            houses={scene} current={curIdx} currentPot={curPotIdx} caption={caption}
-            onSelect={(gi, pi) => {
-              const g = list[gi];
-              if (!g) return;
-              select(g.id, pi >= 0 ? (ordered(g)[pi]?.id ?? null) : null);
-            }}
-            onMove={(gi, positions) => {
-              const g = list[gi];
-              if (!g) return;
-              // every pot keeps the place it has now, so moving one never makes another jump
-              run(savePositions(g.id, Object.fromEntries(ordered(g).slice(0, MAX_SCENE_POTS).map((p, i) => [p.id, positions[i]]))));
-            }}
-            onReset={(gi) => { const g = list[gi]; if (g) run(savePositions(g.id, null)); }}
-            text={{ morning: t("tod_morning"), golden: t("tod_golden"), dusk: t("tod_dusk"), hint: t("d3_hint"), edit: t("l3_edit"), done: t("l3_done"), reset: t("l3_reset"), editHint: t("l3_edit_hint") }}
-          />
-          {list.some((g) => ordered(g).length > MAX_SCENE_POTS) && <p className="mt-2 text-sm text-muted-foreground">{t("d3_limit", { n: MAX_SCENE_POTS })}</p>}
-        </Section>
-
-        <Section id="detail" title={t("detail_title")}>
-          <ToggleGroup type="single" variant="outline" className="mb-3 flex-wrap" value={gh?.id ?? ""} onValueChange={(v) => v && select(v, null)} aria-label={t("house")}>
-            {list.map((g) => {
-              const ps = ordered(g), live = ps.filter((p) => isLive(p, now)), bad = ps.reduce((n, p) => n + badCount(p, now), 0);
-              const status: Status = live.length === 0 ? "off" : bad === 0 ? "ok" : bad > 1 ? "bad" : "warn";
-              return (
-                <ToggleGroupItem key={g.id} value={g.id}>
-                  <span aria-hidden="true" className={cn("size-2 rounded-full", DOT[status])} />{ghName(g)} · {ps.length} {t("pot")}
-                </ToggleGroupItem>
-              );
-            })}
-          </ToggleGroup>
+        <ToggleGroup type="single" variant="outline" className="mb-3 flex-wrap" value={gh?.id ?? ""} onValueChange={(v) => v && select(v, null)} aria-label={t("house")}>
+          {list.map((g) => {
+            const ps = ordered(g), live = ps.filter((p) => isLive(p, now)), bad = ps.reduce((n, p) => n + badCount(p, now), 0);
+            const status: Status = live.length === 0 ? "off" : bad === 0 ? "ok" : bad > 1 ? "bad" : "warn";
+            return (
+              <ToggleGroupItem key={g.id} value={g.id}>
+                <span aria-hidden="true" className={cn("size-2 rounded-full", DOT[status])} />{ghName(g)} · {ps.length} {t("pot")}
+              </ToggleGroupItem>
+            );
+          })}
+        </ToggleGroup>
 
           {gh && (
-            <>
-              <div className="mb-3.5 flex max-w-xs flex-col gap-1.5">
-                <Label htmlFor="gh-name">{t("gh_name")}</Label>
-                <Input
-                  id="gh-name" key={gh.id + (gh.name ?? "")} defaultValue={gh.name ?? ""} placeholder={`${t("house")} ${gh.suffix}`} maxLength={24}
-                  onBlur={(e) => { if (e.target.value.trim() !== (gh.name ?? "")) run(saveGatewayName(gh.id, e.target.value)); }}
-                  onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); }}
-                />
-              </div>
+          <div className="mb-3.5 flex max-w-xs flex-col gap-1.5">
+            <Label htmlFor="gh-name">{t("gh_name")}</Label>
+            <Input
+              id="gh-name" key={gh.id + (gh.name ?? "")} defaultValue={gh.name ?? ""} placeholder={`${t("house")} ${gh.suffix}`} maxLength={24}
+              onBlur={(e) => { if (e.target.value.trim() !== (gh.name ?? "")) run(saveGatewayName(gh.id, e.target.value)); }}
+              onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); }}
+            />
+          </div>
+          )}
 
+          <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_400px]">
+            <div className="min-w-0 space-y-6">
+              <div>
+                <Greenhouse3D
+                  houses={scene} current={curIdx} currentPot={curPotIdx} caption={caption}
+                  onSelect={(gi, pi) => {
+                    const g = list[gi];
+                    if (!g) return;
+                    select(g.id, pi >= 0 ? (ordered(g)[pi]?.id ?? null) : null);
+                  }}
+                  onMove={(gi, positions) => {
+                    const g = list[gi];
+                    if (!g) return;
+                    // every pot keeps the place it has now, so moving one never makes another jump
+                    run(savePositions(g.id, Object.fromEntries(ordered(g).slice(0, MAX_SCENE_POTS).map((p, i) => [p.id, positions[i]]))));
+                  }}
+                  onReset={(gi) => { const g = list[gi]; if (g) run(savePositions(g.id, null)); }}
+                  text={{ morning: t("tod_morning"), golden: t("tod_golden"), dusk: t("tod_dusk"), hint: t("d3_hint"), edit: t("l3_edit"), done: t("l3_done"), reset: t("l3_reset"), editHint: t("l3_edit_hint") }}
+                />
+                {list.some((g) => ordered(g).length > MAX_SCENE_POTS) && <p className="mt-2 text-sm text-muted-foreground">{t("d3_limit", { n: MAX_SCENE_POTS })}</p>}
+              </div>
+              {gh && (
+                <div id="detail">
               <h3 className="mb-1 text-[1.05rem] font-bold">{t("pots_title")}</h3>
               <p className="mb-3 text-sm text-muted-foreground">{t("pots_hint")}</p>
               {ghPots.length === 0 && <p className="text-sm text-muted-foreground">{t("no_pots")}</p>}
@@ -336,99 +459,26 @@ export default function Dashboard({ user }: { user: User }) {
                   </CollapsibleContent>
                 </Collapsible>
               )}
-            </>
-          )}
-
-          {gh && pot && (
-            <div className="mt-7">
-              <h3 className="mb-2 text-[1.05rem] font-bold">{potName(pot)} · {spName(pot)}</h3>
-              <div className="mb-3.5 flex flex-wrap items-end gap-3">
-                <div className="flex flex-col gap-1.5">
-                  <Label htmlFor="pot-name">{t("pot_name")}</Label>
-                  <Input
-                    id="pot-name" className="w-44" key={pot.id + (pot.name ?? "")} defaultValue={pot.name ?? ""} placeholder={`${t("pot")} ${potTag(pot)}`} maxLength={24}
-                    onBlur={(e) => { if (e.target.value.trim() !== (pot.name ?? "")) run(savePotName(gh.id, pot.id, e.target.value)); }}
-                    onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); }}
-                  />
                 </div>
-                <div className="flex flex-col gap-1.5">
-                  <Label htmlFor="pot-crop">{t("crop")}</Label>
-                  <Select value={pot.plant} onValueChange={(v) => run(savePlant(gh.id, pot.id, v))}>
-                    <SelectTrigger id="pot-crop" className="w-44"><SelectValue /></SelectTrigger>
-                    <SelectContent>
-                      {plantOptions.map((o) => <SelectItem key={o.id} value={o.id}>{o.label}</SelectItem>)}
-                    </SelectContent>
-                  </Select>
-                </div>
-                <Link className="pb-1.5 text-sm text-muted-foreground hover:text-primary" href="/plants">{t("pt_manage")}</Link>
-                <div className="flex flex-wrap items-center gap-2 pb-1">
-                  <Badge variant={isLive(pot, now) ? "ok" : "off"}>{isLive(pot, now) ? t("live") : t("offline")}</Badge>
-                  <Badge variant={healthOf(pot)}>{!isLive(pot, now) ? t("never") : healthText(pot)}</Badge>
-                  <span className="text-sm text-muted-foreground">{t("updated")}: {pot.ts ? pot.ts.toLocaleTimeString(loc) : "—"}</span>
-                  <Button type="button" variant="outline" size="sm" title={t("archive_hint")} onClick={() => run(saveArchived(gh.id, pot.id, true))}>{t("archive")}</Button>
-                </div>
-              </div>
-
-              <Card className="mb-4 max-w-[520px]">
-                <CardHeader><CardTitle className="text-xs font-normal text-muted-foreground">{t("cam_title")}</CardTitle></CardHeader>
-                <CardContent>
-                  {image ? (
-                    <>
-                      {/* eslint-disable-next-line @next/next/no-img-element -- a data: URL from Firestore, nothing to optimise */}
-                      <img src={image.src} alt={t("cam_title")} className="block h-auto w-full rounded-lg bg-black/5" />
-                      <div className="mt-2 text-sm text-muted-foreground">
-                        {(() => {
-                          const s = Math.max(0, Math.round((now - image.ts.getTime()) / 1000));
-                          return `${s < 120 ? t("cam_age", { s }) : t("cam_age_min", { m: Math.round(s / 60) })}${s > 300 ? " · " + t("cam_stale") : ""}`;
-                        })()}
-                      </div>
-                    </>
-                  ) : (
-                    <div className="text-sm text-muted-foreground">{t("cam_none")}</div>
-                  )}
-                </CardContent>
-              </Card>
-
-              <div className={AUTO_GRID}>
-                {METRICS.map((m) => {
-                  const v = valueOf(pot, m, now), l = levelOf(pot, m, now), r = rangeOf(pot, m.k);
-                  return (
-                    <Card key={m.k} size="sm">
-                      <CardContent>
-                        <div className="text-xs text-muted-foreground">{t("m_" + m.k)}</div>
-                        <div className="my-0.5 text-[2rem] leading-tight font-bold">{v === null ? "—" : fmt(m, v)}<small className="text-sm font-normal text-muted-foreground"> {m.unit}</small></div>
-                        <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                          <Badge variant={l === "ok" ? "ok" : l === null ? "off" : "warn"}>{t(l === null ? "st_none" : "st_" + l)}</Badge>
-                          <span className="text-sm text-muted-foreground">{t("optimal")} {range(lang, r)} {m.unit}</span>
-                        </div>
-                        <RangeEditor
-                          key={pot.id + m.k + r.join("-")} metric={m} range={r} custom={!!pot.ranges[m.k]} t={t} locale={loc}
-                          onSave={(next) => run(saveRange(gh.id, pot.id, m.k, next))}
-                        />
-                      </CardContent>
-                    </Card>
-                  );
-                })}
-              </div>
-
-              <h3 className="mt-6 mb-2 text-[1.05rem] font-bold">{t("hist_title")}</h3>
-              <div className="mb-3 flex flex-wrap items-center justify-between gap-2.5">
-                <ToggleGroup type="single" variant="outline" value={win} onValueChange={(v) => v && setWin(v as WindowKey)} aria-label={t("hist_title")}>
-                  {(Object.keys(WINDOWS) as WindowKey[]).map((k) => <ToggleGroupItem key={k} value={k}>{t("hist_" + k)}</ToggleGroupItem>)}
-                </ToggleGroup>
-                <span className="text-sm text-muted-foreground">{t("hist_points", { n: samples.length })}</span>
-                <Button variant="outline" onClick={exportCsv} disabled={samples.length === 0}>{t("export")}</Button>
-              </div>
-              {histError && !histError.denied && <Alert variant="destructive" className="mb-3">{t("conn_error", { e: histError.message })}</Alert>}
-              <div className="grid gap-3.5 grid-cols-[repeat(auto-fit,minmax(300px,1fr))]">
-                {METRICS.map((m) => (
-                  <HistoryChart
-                    key={m.k} points={series[m.k]} range={rangeOf(pot, m.k)} unit={m.unit} locale={loc}
-                    fmt={(v) => fmt(m, v)} label={t("m_" + m.k)} empty={t("hist_none")}
-                  />
-                ))}
-              </div>
+              )}
             </div>
+            {wide && (
+              <aside aria-label={t("detail_title")} className="sticky top-[76px] max-h-[calc(100vh-92px)] overflow-y-auto rounded-xl">
+                <Card>
+                  <CardContent>
+                    {panel ?? <p className="text-sm text-muted-foreground">{t("panel_empty")}</p>}
+                  </CardContent>
+                </Card>
+              </aside>
+            )}
+          </div>
+          {!wide && (
+            <Sheet open={panel !== null} onOpenChange={(o) => !o && setSelected(null)}>
+              <SheetContent side="right" onOpenAutoFocus={(e) => e.preventDefault()} className="gap-0 overflow-y-auto p-4 data-[side=right]:w-full data-[side=right]:sm:max-w-md">
+                <SheetTitle className="sr-only">{pot ? potName(pot) : t("detail_title")}</SheetTitle>
+                {panel}
+              </SheetContent>
+            </Sheet>
           )}
         </Section>
 

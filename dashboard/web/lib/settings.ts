@@ -24,7 +24,6 @@ const subscribe = (cb: () => void) => {
 export interface Settings {
   lang: Lang;
   curId: string | null; // selected greenhouse (gateway id)
-  curNode: string | null; // selected pot (node id)
 }
 
 function parse(raw: string | null): Settings {
@@ -33,10 +32,9 @@ function parse(raw: string | null): Settings {
     return {
       lang: d?.lang === "en" ? "en" : "th",
       curId: typeof d?.curId === "string" ? d.curId : null,
-      curNode: typeof d?.curNode === "string" ? d.curNode : null,
     };
   } catch {
-    return { lang: "th", curId: null, curNode: null };
+    return { lang: "th", curId: null };
   }
 }
 

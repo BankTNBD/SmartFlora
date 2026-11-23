@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { clampPos, gridSlot, overlaps, scaleFor, type Pos } from "@/lib/layout";
 import { MAX_SCENE_POTS } from "@/lib/model";
+import { roofPane } from "@/lib/roof";
 import { cn } from "@/lib/utils";
 import type { PlantModel, Shape } from "@/lib/plants";
 
@@ -216,10 +217,9 @@ export default function Greenhouse3D({ houses, current, currentPot, caption, onS
         const m = new THREE.Mesh(new THREE.ShapeGeometry(sh), glass);
         m.position.set(0, H, z); g.add(m);
       });
-      const slope = Math.hypot(hw, RH - H), ang = Math.atan2(RH - H, hw);
-      [-1, 1].forEach((sd) => {
-        const m = new THREE.Mesh(new THREE.PlaneGeometry(slope, D), glass);
-        m.rotation.order = "YXZ"; m.rotation.set(-Math.PI / 2, 0, -sd * ang); m.position.set((sd * hw) / 2, (H + RH) / 2, 0); g.add(m);
+      ([-1, 1] as const).forEach((sd) => {
+        const pane = roofPane(hw, sd), m = new THREE.Mesh(new THREE.PlaneGeometry(pane.slope, D), glass);
+        m.rotation.order = pane.order; m.rotation.set(...pane.rotation); m.position.set(...pane.position); g.add(m);
       });
       bar(-0.5, 0, hd + 0.02, -0.5, 1.9, hd + 0.02, 0.06); bar(0.5, 0, hd + 0.02, 0.5, 1.9, hd + 0.02, 0.06); bar(-0.5, 1.9, hd + 0.02, 0.5, 1.9, hd + 0.02, 0.06);
       // one pot per sensor node, in the greenhouse's saved order; each stands in the automatic grid (which shrinks as
@@ -373,7 +373,8 @@ export default function Greenhouse3D({ houses, current, currentPot, caption, onS
       if (!pressed || Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 5) return;
       pressed = false;
       aim(e);
-      const hit = ray.intersectObjects(built.map((b) => b.g), true)[0];
+      // pots first: the glass walls and roof are nearer to the camera, so they would otherwise always be hit first
+      const hit = ray.intersectObjects(built.flatMap((b) => b.pots.map((p) => p.holder)), true)[0] ?? ray.intersectObjects(built.map((b) => b.g), true)[0];
       if (!hit) return;
       let o: THREE.Object3D | null = hit.object, pot = -1;
       while (o && o.userData.index === undefined) {

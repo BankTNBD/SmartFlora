@@ -17,7 +17,7 @@ export default function AppHeader({ user, children }: Props) {
   const t = (k: string) => translate(lang, k);
   return (
     <header className="sticky top-0 z-10 border-b bg-background/95 backdrop-blur" style={{ backgroundImage: "var(--page-gradient)", backgroundAttachment: "fixed" }}>
-      <div className="mx-auto flex max-w-[1080px] flex-wrap items-center gap-3 px-4 py-2.5">
+      <div className="mx-auto flex max-w-[1280px] flex-wrap items-center gap-3 px-4 py-2.5">
         <Link href="/" className="mr-auto text-xl font-bold text-primary">🌱 SmartFlora</Link>
         <nav aria-label="Sections" className="flex gap-4 text-sm max-sm:hidden [&_a:hover]:text-primary">{children}</nav>
         <ToggleGroup type="single" variant="outline" size="sm" value={lang} onValueChange={(v) => v && update({ lang: v as Lang })} aria-label="Language">

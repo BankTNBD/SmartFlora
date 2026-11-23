@@ -38,7 +38,7 @@ const render = (el: ReactElement) => renderToString(<TooltipProvider>{el}</Toolt
 // Renders the signed-in dashboard with fake Firestore data to catch runtime errors that typechecking cannot.
 describe("Dashboard smoke render", () => {
   it("renders pots, ordering, ranges and history", () => {
-    const html = render(<Dashboard user={{ email: "a@b.c", signOut: () => {} }} />);
+    const html = render(<Dashboard user={{ email: "a@b.c", signOut: () => {} }} initialPotId="node-b" />);
     expect(html).toContain("Test house");
     expect(html).toContain("Pot B");
     const grid = html.slice(html.indexOf("กระถางในโรงเรือนนี้"));
@@ -50,6 +50,13 @@ describe("Dashboard smoke render", () => {
     expect(html).not.toContain("Old test pot"); // no card, alert or log line (the hidden list is collapsed)
     expect(html).not.toContain("DEMO");
     expect(html).not.toContain("กล้อง");
+  });
+
+  it("shows a hint instead of pot details until a pot is clicked", () => {
+    const html = render(<Dashboard user={{ email: "a@b.c", signOut: () => {} }} />);
+    expect(html).toContain("คลิกกระถางในฉาก 3 มิติ");
+    expect(html).not.toContain("ประวัติเซนเซอร์");
+    expect(html).not.toContain("ภาพกระถาง");
   });
 
   it("links to the plant types page", () => {

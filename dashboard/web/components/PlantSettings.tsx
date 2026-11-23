@@ -254,7 +254,7 @@ export default function PlantSettings({ user }: { user: User }) {
       <AppHeader user={user}>
         <Link href="/">{t("nav_back")}</Link>
       </AppHeader>
-      <main className="mx-auto max-w-[1080px] px-4 pb-16">
+      <main className="mx-auto max-w-[1280px] px-4 pb-16">
         <div className="pt-11 pb-5">
           <h1 className="text-[clamp(2rem,6vw,3.2rem)] leading-[1.1] font-bold">{t("pt_title")}</h1>
           <p className="mt-2 max-w-[60ch] text-[1.05rem] text-muted-foreground">{t("pt_desc")}</p>
