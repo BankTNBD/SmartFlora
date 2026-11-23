@@ -32,7 +32,7 @@ Rules:
 | Folder | Diagram connection | Transport |
 |---|---|---|
 | [`node-gateway`](node-gateway) | Sensor node → Gateway | MQTT |
-| `camera-gateway` | ESP32-CAM → Gateway | HTTP |
+| `camera-gateway` | ESP32-CAM → Gateway | MQTT |
 | [`gateway-cloud`](gateway-cloud) | Gateway ↔ Cloud | HTTP + WebSocket |
 | `cloud-ai` | AI ↔ Cloud | HTTP |
 | `cloud-dashboard` | Cloud ↔ Dashboard | HTTP + WebSocket |
@@ -45,6 +45,14 @@ Transport is MQTT through Mosquitto on the gateway. Both topics use QoS 1.
 |---|---|---|---|
 | `smartflora/v1/{node_id}/telemetry` | no | [`node-telemetry`](node-gateway/node-telemetry.schema.json) | every sampling cycle |
 | `smartflora/v1/{node_id}/status` | yes | [`node-status`](node-gateway/node-status.schema.json) | on connect (`online`), and as the Last Will (`offline`) when the node drops |
+
+**Pot pictures.** Each pot may have an ESP32-CAM of its own. It is a separate device, but it publishes under the id of the pot it watches (set in its `secrets.h`), so the picture belongs to that pot.
+
+| Topic | Retained | QoS | Payload | Sent when |
+|---|---|---|---|---|
+| `smartflora/v1/{node_id}/image` | no | 0 | one JPEG (binary, at most 600,000 bytes; QVGA, about 10-20 KB) | every minute or so |
+
+There is no JSON schema: the gateway checks the JPEG start/end markers and the size, drops anything else, and keeps at most one picture per pot per `image_interval_s`. Pictures skip the outbox (only the newest is of use) and are stored as `gateways/{gateway_id}/nodes/{node_id}/camera/latest` (`ts`, `node_id`, `jpeg` bytes).
 
 Sensor values (`readings`):
 

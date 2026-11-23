@@ -1,5 +1,5 @@
 "use client";
-import { collection, limit, onSnapshot, orderBy, query, Timestamp, where, type DocumentData } from "firebase/firestore";
+import { Bytes, collection, doc, limit, onSnapshot, orderBy, query, Timestamp, where, type DocumentData } from "firebase/firestore";
 import { useEffect, useRef, useState } from "react";
 import { db } from "./firebase";
 import { METRICS, toSpecies, validRange, type MetricKey, type Ranges } from "./model";
@@ -158,4 +158,31 @@ export function useHistory(gatewayId: string | null, nodeId: string | null, wind
   }, [gatewayId, nodeId, windowMs]);
 
   return { samples: gatewayId && nodeId ? samples : [], error };
+}
+
+/** A pot's newest picture, from its own ESP32-CAM. */
+export interface PotImage {
+  src: string; // data: URL
+  ts: Date;
+}
+
+/** The pot's newest picture, live; null until one has arrived. */
+export function useCamera(gatewayId: string | null, nodeId: string | null) {
+  const key = gatewayId && nodeId ? gatewayId + "/" + nodeId : null;
+  const [state, setState] = useState<{ key: string; image: PotImage | null }>({ key: "", image: null });
+
+  useEffect(() => {
+    if (!gatewayId || !nodeId || !key) return;
+    return onSnapshot(
+      doc(db, "gateways", gatewayId, "nodes", nodeId, "camera", "latest"),
+      (snap) => {
+        const d = snap.data();
+        const ts = toDate(d?.ts);
+        setState({ key, image: d && ts && d.jpeg instanceof Bytes ? { src: "data:image/jpeg;base64," + d.jpeg.toBase64(), ts } : null });
+      },
+      () => setState({ key, image: null }), // no picture is not an error worth a banner; denied is reported by the other reads
+    );
+  }, [key, gatewayId, nodeId]);
+
+  return state.key === key ? state.image : null;
 }

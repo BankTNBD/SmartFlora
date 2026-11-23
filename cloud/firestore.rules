@@ -57,6 +57,12 @@ service cloud.firestore {
           && (!('config' in request.resource.data) || validConfig(request.resource.data.config));
         allow create, delete: if false;
 
+        // The pot's newest picture, written by the gateway only.
+        match /camera/{doc} {
+          allow read: if allowed();
+          allow write: if false;
+        }
+
         match /readings/{reading} {
           allow read: if allowed();
           allow write: if false;

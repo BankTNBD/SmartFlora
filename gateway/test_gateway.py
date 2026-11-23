@@ -24,7 +24,7 @@ def telemetry(boot=1, seq=0, **over):
     return json.dumps(msg)
 
 
-class GatewayTest(unittest.TestCase):
+class Base(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.TemporaryDirectory()
         self.outbox = gw.Outbox(os.path.join(self.dir.name, "outbox.db"))
@@ -38,6 +38,9 @@ class GatewayTest(unittest.TestCase):
 
     def queued(self):
         return self.outbox.batch()[1]
+
+
+class GatewayTest(Base):
 
     def test_telemetry_becomes_uplink_frame(self):
         self.g.handle(TOPIC, telemetry())
@@ -127,14 +130,18 @@ class FakeSink:
 
 
 class FakeRef:
-    def __init__(self, path):
+    def __init__(self, path, sets=None):
         self.path = path
+        self.sets = sets if sets is not None else []
+
+    def set(self, data):
+        self.sets.append((self.path, data))
 
     def collection(self, name):
-        return FakeRef(self.path + "/" + name)
+        return FakeRef(self.path + "/" + name, self.sets)
 
     def document(self, name):
-        return FakeRef(self.path + "/" + name)
+        return FakeRef(self.path + "/" + name, self.sets)
 
 
 class FakeBatch:
@@ -151,10 +158,49 @@ class FakeBatch:
 class FakeDb(FakeRef):
     def __init__(self):
         super().__init__("")
-        self.sets = []
 
     def batch(self):
         return FakeBatch(self.sets)
+
+
+JPEG = b"\xff\xd8" + b"\x00" * 100 + b"\xff\xd9"
+IMAGE_TOPIC = f"smartflora/v1/{NODE}/image"
+
+
+class ImageTest(Base):
+    def test_image_is_kept_for_upload(self):
+        self.g.handle(IMAGE_TOPIC, JPEG)
+        self.assertEqual(self.g.take_images(), [(NODE, self.g.now(), JPEG)])
+        self.assertEqual(self.g.take_images(), [])
+        self.assertEqual(self.queued(), [])  # images skip the outbox
+
+    def test_not_a_jpeg_is_dropped(self):
+        for raw in (b"", b"hello", b"\xff\xd8" + b"\x00" * 10, b"\xff\xd8" + b"\x00" * gw.MAX_IMAGE + b"\xff\xd9"):
+            self.g.handle(IMAGE_TOPIC, raw)
+        self.assertEqual(self.g.take_images(), [])
+
+    def test_images_are_throttled_per_node(self):
+        other = b"\xff\xd8" + b"\x01" * 10 + b"\xff\xd9"
+        self.g.handle(IMAGE_TOPIC, JPEG)
+        self.clock = 59
+        self.g.handle(IMAGE_TOPIC, other)
+        self.assertEqual([i[2] for i in self.g.take_images()], [JPEG])
+        self.clock = 60
+        self.g.handle(IMAGE_TOPIC, other)
+        self.assertEqual([i[2] for i in self.g.take_images()], [other])
+
+    def test_newest_image_replaces_a_pending_one(self):
+        self.g.image_interval_s = 0
+        newer = b"\xff\xd8" + b"\x02" * 10 + b"\xff\xd9"
+        self.g.handle(IMAGE_TOPIC, JPEG)
+        self.g.handle(IMAGE_TOPIC, newer)
+        self.assertEqual([i[2] for i in self.g.take_images()], [newer])
+
+    def test_sink_replaces_the_pots_latest_image(self):
+        db = FakeDb()
+        ts = datetime(2026, 11, 19, 12, 0, 0, tzinfo=timezone.utc)
+        gw.FirestoreSink(GW, db=db).write_image(NODE, ts, JPEG)
+        self.assertEqual(db.sets, [(f"/gateways/{GW}/nodes/{NODE}/camera/latest", {"ts": ts, "node_id": NODE, "jpeg": JPEG})])
 
 
 class SinkTest(unittest.TestCase):
