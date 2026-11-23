@@ -16,7 +16,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Skeleton } from "@/components/ui/skeleton";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { saveArchived, saveGatewayName, saveLayout, savePlant, savePotName, saveRange } from "@/lib/actions";
+import { saveArchived, saveGatewayName, saveLayout, savePlant, savePositions, savePotName, saveRange } from "@/lib/actions";
 import { type Greenhouse, useCamera, useGreenhouses, useHistory, usePlantTypes, usePots } from "@/lib/farm";
 import { type Lang, localeOf, translate } from "@/lib/i18n";
 import { MAX_SCENE_POTS, METRICS, rangeOf, type Metric } from "@/lib/model";
@@ -122,7 +122,7 @@ export default function Dashboard({ user }: { user: User }) {
     return {
       label: ghName(g),
       lux: lux.length ? Math.max(...lux) : null,
-      pots: ps.map((p) => ({ model: modelFor(types, p.plant), soil: valueOf(p, METRICS[0], now), bad: badCount(p, now) })),
+      pots: ps.map((p) => ({ model: modelFor(types, p.plant), soil: valueOf(p, METRICS[0], now), bad: badCount(p, now), pos: g.positions[p.id] ?? null })),
     };
   });
   const curIdx = Math.max(0, list.findIndex((g) => g.id === gh?.id));
@@ -236,7 +236,14 @@ export default function Dashboard({ user }: { user: User }) {
               if (!g) return;
               select(g.id, pi >= 0 ? (ordered(g)[pi]?.id ?? null) : null);
             }}
-            text={{ morning: t("tod_morning"), golden: t("tod_golden"), dusk: t("tod_dusk"), hint: t("d3_hint") }}
+            onMove={(gi, positions) => {
+              const g = list[gi];
+              if (!g) return;
+              // every pot keeps the place it has now, so moving one never makes another jump
+              run(savePositions(g.id, Object.fromEntries(ordered(g).slice(0, MAX_SCENE_POTS).map((p, i) => [p.id, positions[i]]))));
+            }}
+            onReset={(gi) => { const g = list[gi]; if (g) run(savePositions(g.id, null)); }}
+            text={{ morning: t("tod_morning"), golden: t("tod_golden"), dusk: t("tod_dusk"), hint: t("d3_hint"), edit: t("l3_edit"), done: t("l3_done"), reset: t("l3_reset"), editHint: t("l3_edit_hint") }}
           />
           {list.some((g) => ordered(g).length > MAX_SCENE_POTS) && <p className="mt-2 text-sm text-muted-foreground">{t("d3_limit", { n: MAX_SCENE_POTS })}</p>}
         </Section>

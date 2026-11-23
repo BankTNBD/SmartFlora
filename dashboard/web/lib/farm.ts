@@ -3,6 +3,7 @@ import { Bytes, collection, doc, limit, onSnapshot, orderBy, query, Timestamp, w
 import { useEffect, useMemo, useRef, useState } from "react";
 import { db } from "./firebase";
 import { METRICS, validRange, type MetricKey, type Ranges } from "./model";
+import { toPos, type Pos } from "./layout";
 import { buildCatalog, DEFAULT_SPECIES, defaultRanges, toPlantTypeDoc, type PlantTypeDoc } from "./plants";
 import type { Pot, Readings } from "./pots";
 
@@ -12,6 +13,7 @@ export interface Greenhouse {
   suffix: string; // last 4 hex digits, for the default name
   name: string | null;
   layout: string[]; // node ids in display order
+  positions: Record<string, Pos>; // where a pot stands on the 3D floor, by node id; pots without one use the automatic grid
 }
 
 export type FarmEvent =
@@ -32,12 +34,23 @@ export interface Sample {
 
 const toDate = (v: unknown): Date | null => (v instanceof Timestamp ? v.toDate() : null);
 
+function toPositions(raw: unknown): Record<string, Pos> {
+  const out: Record<string, Pos> = {};
+  if (!raw || typeof raw !== "object") return out;
+  for (const [id, v] of Object.entries(raw)) {
+    const pos = toPos(v);
+    if (pos) out[id] = pos;
+  }
+  return out;
+}
+
 function toGreenhouse(id: string, d: DocumentData): Greenhouse {
   return {
     id,
     suffix: id.slice(-4).toUpperCase(),
     name: typeof d.name === "string" && d.name ? d.name.slice(0, 24) : null,
     layout: Array.isArray(d.layout) ? d.layout.filter((x: unknown): x is string => typeof x === "string") : [],
+    positions: toPositions(d.positions),
   };
 }
 

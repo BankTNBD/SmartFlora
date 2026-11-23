@@ -36,6 +36,7 @@ const th = {
   pt_ranges: "ช่วงที่เหมาะสม", pt_save: "บันทึก", pt_saved: "บันทึกแล้ว", pt_cancel: "ยกเลิก", pt_reset: "คืนค่าเริ่มต้น", pt_delete: "ลบ",
   pt_delete_confirm: "ลบชนิดพืช “{n}” ใช่ไหม? ลบแล้วกู้คืนไม่ได้", pt_reset_confirm: "คืนค่าเริ่มต้นของ “{n}” ใช่ไหม? ค่าที่แก้ไว้จะหายไป", pt_delete_blocked: "ลบไม่ได้ เพราะยังมีกระถางใช้ชนิดนี้อยู่",
   pt_denied: "อ่านหรือบันทึกชนิดพืชไม่ได้: {e} (ถ้าเพิ่งอัปเดตระบบ ตรวจว่า deploy firestore.rules ล่าสุดแล้ว) ตอนนี้ใช้ค่าเริ่มต้นของระบบไปก่อน",
+  l3_edit: "จัดวางกระถาง", l3_done: "เสร็จสิ้น", l3_reset: "จัดอัตโนมัติ", l3_edit_hint: "ลากกระถางเพื่อย้าย · ปล่อยเพื่อบันทึก",
   no_access_title: "บัญชีนี้ไม่ได้รับอนุญาต", no_access_desc: "บัญชี {email} ไม่อยู่ในรายชื่อผู้ใช้ที่อนุญาต โปรดติดต่อผู้ดูแลระบบเพื่อขอสิทธิ์ หรือออกจากระบบแล้วใช้บัญชีอื่น",
 };
 const en: typeof th = {
@@ -75,6 +76,7 @@ const en: typeof th = {
   pt_ranges: "Optimal ranges", pt_save: "Save", pt_saved: "Saved", pt_cancel: "Cancel", pt_reset: "Restore defaults", pt_delete: "Delete",
   pt_delete_confirm: "Delete plant type “{n}”? This cannot be undone.", pt_reset_confirm: "Restore the defaults of “{n}”? Your changes will be lost.", pt_delete_blocked: "Cannot delete: pots still use this type",
   pt_denied: "Cannot read or save plant types: {e} (after an update, check that the latest firestore.rules is deployed). Built-in defaults are used for now.",
+  l3_edit: "Arrange pots", l3_done: "Done", l3_reset: "Auto layout", l3_edit_hint: "Drag a pot to move it · release to save",
   no_access_title: "This account is not allowed", no_access_desc: "{email} is not on the list of allowed users. Ask an administrator for access, or sign out and use another account.",
 };
 

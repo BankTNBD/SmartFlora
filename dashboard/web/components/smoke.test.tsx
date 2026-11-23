@@ -15,7 +15,7 @@ vi.mock("@/lib/farm", async () => {
   const { buildCatalog } = await import("@/lib/plants");
   return {
   usePlantTypes: () => ({ types: buildCatalog([mint] as never), error: null }),
-  useGreenhouses: () => ({ greenhouses: [{ id: "gw-e45f011b7cc8", suffix: "7CC8", name: "Test house", layout: ["node-b"] }], events: [{ ts: new Date(), kind: "connected", n: 1 }], error: null, offline: false }),
+  useGreenhouses: () => ({ greenhouses: [{ id: "gw-e45f011b7cc8", suffix: "7CC8", name: "Test house", layout: ["node-b"], positions: {} }], events: [{ ts: new Date(), kind: "connected", n: 1 }], error: null, offline: false }),
   usePots: () => ({
     pots: { "gw-e45f011b7cc8": [
       { id: "node-a", name: null, plant: "Basil", ranges: { soil: [30, 40] }, archived: false, ts, readings: { soil_moisture_pct: 60, air_temp_c: 25 }, state: "online" },

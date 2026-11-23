@@ -3,7 +3,7 @@ rules_version = '2';
 // email as the document id, created by hand in the Firebase console).
 //
 // Clients may only change what the dashboard owns:
-//   gateways/{gw}              name, layout          (greenhouse name, order of its pots)
+//   gateways/{gw}              name, layout, positions (greenhouse name, order and 3D floor positions of its pots)
 //   gateways/{gw}/nodes/{node} config                (pot name, plant, optimal ranges, archived)
 //   plant_types/{type}         whole document        (a plant's names, 3D model and optimal ranges)
 // Everything else, including all sensor data, is written by the gateway with a service account, which bypasses
@@ -23,7 +23,8 @@ service cloud.firestore {
 
     function validGateway(d) {
       return (!('name' in d) || (d.name is string && d.name.size() <= 24))
-        && (!('layout' in d) || (d.layout is list && d.layout.size() <= 50));
+        && (!('layout' in d) || (d.layout is list && d.layout.size() <= 50))
+        && (!('positions' in d) || (d.positions is map && d.positions.size() <= 50));
     }
 
     // A range is absent or [min, max] with min < max inside the sensor's limits.
@@ -78,7 +79,7 @@ service cloud.firestore {
 
     match /gateways/{gateway} {
       allow read: if allowed();
-      allow update: if allowed() && onlyChanges(['name', 'layout']) && validGateway(request.resource.data);
+      allow update: if allowed() && onlyChanges(['name', 'layout', 'positions']) && validGateway(request.resource.data);
       allow create, delete: if false;
 
       match /nodes/{node} {

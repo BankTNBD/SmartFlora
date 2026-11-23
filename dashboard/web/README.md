@@ -12,7 +12,8 @@ Written by the gateway service ([`gateway/README.md`](../../gateway/README.md)),
 `gateways/{gateway_id}/nodes/{node_id}/readings/{id}`.
 
 Written by the dashboard (and the only fields the Firestore rules let it change):
-`gateways/{gateway_id}` fields `name` and `layout` (node ids in display order), and
+`gateways/{gateway_id}` fields `name`, `layout` (node ids in display order) and `positions` (node id to `[x, z]` on the
+greenhouse floor, set by dragging pots in the 3D scene's "Arrange pots" mode; no entry = automatic grid), and
 `gateways/{gateway_id}/nodes/{node_id}` field `config` (`name`, `plant`, `ranges` per metric `soil`/`temp`/`hum`/`lux`).
 A pot's range overrides its plant type's range; "use plant default" removes the override.
 

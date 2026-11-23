@@ -1,5 +1,5 @@
 "use client";
-// Writes the dashboard owns (see cloud/firestore.rules): greenhouse name and pot order, pot name, plant, ranges and archived.
+// Writes the dashboard owns (see cloud/firestore.rules): greenhouse name, pot order and floor positions, pot name, plant, ranges and archived.
 import { addDoc, collection, deleteDoc, deleteField, doc, setDoc, updateDoc } from "firebase/firestore";
 import { db } from "./firebase";
 import { METRICS, type FullRanges, type MetricKey, type Range } from "./model";
@@ -9,6 +9,9 @@ const gateway = (gw: string) => doc(db, "gateways", gw);
 const node = (gw: string, id: string) => doc(db, "gateways", gw, "nodes", id);
 
 export const saveGatewayName = (gw: string, name: string) => setDoc(gateway(gw), { name: name.trim().slice(0, 24) }, { merge: true });
+/** Where the pots stand on the greenhouse floor (by node id), or null to go back to the automatic grid. */
+export const savePositions = (gw: string, positions: Record<string, readonly [number, number]> | null) =>
+  updateDoc(gateway(gw), { positions: positions ? Object.fromEntries(Object.entries(positions).map(([id, p]) => [id, [p[0], p[1]]])) : deleteField() });
 export const saveLayout = (gw: string, layout: string[]) => setDoc(gateway(gw), { layout }, { merge: true });
 
 export const savePotName = (gw: string, id: string, name: string) =>
