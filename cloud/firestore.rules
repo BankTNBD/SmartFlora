@@ -3,7 +3,8 @@ rules_version = '2';
 // email as the document id, created by hand in the Firebase console).
 //
 // Clients may only change what the dashboard owns:
-//   gateways/{gw}              name, layout, positions (greenhouse name, order and 3D floor positions of its pots)
+//   gateways/{gw}              name, layout, positions, control_config (name, pot order and floor positions, auto/manual)
+//   gateways/{gw}/commands/{id} create only        (switch the pump or fan; the gateway adds the result)
 //   gateways/{gw}/nodes/{node} config                (pot name, plant, optimal ranges, archived)
 //   plant_types/{type}         whole document        (a plant's names, 3D model and optimal ranges)
 // Everything else, including all sensor data, is written by the gateway with a service account, which bypasses
@@ -24,7 +25,9 @@ service cloud.firestore {
     function validGateway(d) {
       return (!('name' in d) || (d.name is string && d.name.size() <= 24))
         && (!('layout' in d) || (d.layout is list && d.layout.size() <= 50))
-        && (!('positions' in d) || (d.positions is map && d.positions.size() <= 50));
+        && (!('positions' in d) || (d.positions is map && d.positions.size() <= 50))
+        && (!('control_config' in d) || (d.control_config is map && d.control_config.keys().hasOnly(['mode'])
+            && d.control_config.mode in ['auto', 'manual']));
     }
 
     // A range is absent or [min, max] with min < max inside the sensor's limits.
@@ -79,8 +82,29 @@ service cloud.firestore {
 
     match /gateways/{gateway} {
       allow read: if allowed();
-      allow update: if allowed() && onlyChanges(['name', 'layout', 'positions']) && validGateway(request.resource.data);
+      allow update: if allowed() && onlyChanges(['name', 'layout', 'positions', 'control_config'])
+        && validGateway(request.resource.data);
       allow create, delete: if false;
+
+      // A switch request. The time is the server's, so the gateway can tell how old it is whatever the browser's clock
+      // says; `result` is written by the gateway only. A command cannot be changed or replayed by editing it.
+      match /commands/{command} {
+        allow read: if allowed();
+        allow create: if allowed()
+          && request.resource.data.keys().hasOnly(['actuator', 'state', 'ts', 'ttl_s'])
+          && request.resource.data.keys().hasAll(['actuator', 'state', 'ts', 'ttl_s'])
+          && request.resource.data.actuator in ['pump', 'fan']
+          && request.resource.data.state in ['on', 'off']
+          && request.resource.data.ts == request.time
+          && request.resource.data.ttl_s is int && request.resource.data.ttl_s > 0 && request.resource.data.ttl_s <= 60;
+        allow update, delete: if false;
+      }
+
+      // The tank's history, written by the gateway only.
+      match /tank_readings/{reading} {
+        allow read: if allowed();
+        allow write: if false;
+      }
 
       match /nodes/{node} {
         allow read: if allowed();

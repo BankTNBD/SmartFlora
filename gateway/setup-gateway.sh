@@ -7,8 +7,9 @@ set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 CONF_DIR=/etc/smartflora
 
-sudo apt-get install -y python3-venv
-python3 -m venv "$HERE/.venv"
+sudo apt-get install -y python3-venv python3-lgpio
+# --system-site-packages: the venv uses the system's lgpio, the GPIO backend of gpiozero
+python3 -m venv --system-site-packages "$HERE/.venv"
 "$HERE/.venv/bin/pip" install -q -r "$HERE/requirements.txt"
 
 sudo install -d -o "$USER" -g "$USER" -m 700 "$CONF_DIR"
@@ -21,6 +22,9 @@ fi
 
 sed -e "s|@USER@|$USER|g" -e "s|@DIR@|$HERE|g" "$HERE/smartflora-gateway.service" |
   sudo tee /etc/systemd/system/smartflora-gateway.service >/dev/null
+# I2C for the ADS1115, and access to the GPIO and I2C devices
+if command -v raspi-config >/dev/null; then sudo raspi-config nonint do_i2c 0; fi
+sudo usermod -aG gpio,i2c "$USER"
 sudo systemctl daemon-reload
 sudo systemctl enable smartflora-gateway
 echo "Edit $CONF_DIR/gateway.toml, put firebase-key.json in $CONF_DIR, then: sudo systemctl start smartflora-gateway"

@@ -48,6 +48,27 @@
       }
     },
     {
+      "title": "tank_telemetry",
+      "description": "One sample of the sensors wired to the gateway: tank water level and TDS. ts is when it was measured.",
+      "type": "object",
+      "required": ["id", "type", "ts", "payload"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "$ref": "../common/common.schema.json#/$defs/uuid" },
+        "type": { "const": "tank_telemetry" },
+        "ts": { "$ref": "../common/common.schema.json#/$defs/timestamp" },
+        "payload": {
+          "type": "object",
+          "required": ["readings", "faults"],
+          "additionalProperties": false,
+          "properties": {
+            "readings": { "$ref": "../common/common.schema.json#/$defs/tankReadings" },
+            "faults": { "type": "array", "items": { "$ref": "../common/common.schema.json#/$defs/tankFault" }, "uniqueItems": true }
+          }
+        }
+      }
+    },
+    {
       "title": "control_state",
       "description": "Full control state of this gateway. Sent on every change, and after the gateway has applied the config the cloud sends on connect. When two of these disagree the one with the later ts wins.",
       "type": "object",
@@ -64,7 +85,11 @@
           "properties": {
             "mode": { "$ref": "../common/common.schema.json#/$defs/mode" },
             "pump": { "$ref": "../common/common.schema.json#/$defs/switchState" },
-            "fan": { "$ref": "../common/common.schema.json#/$defs/switchState" }
+            "fan": { "$ref": "../common/common.schema.json#/$defs/switchState" },
+            "pump_reason": {
+              "description": "Present when the gateway forced the pump off or refused to switch it on. low_water: the tank is below the minimum level or the level is unknown. max_runtime: it reached the longest run allowed.",
+              "enum": ["low_water", "max_runtime"]
+            }
           }
         }
       }
@@ -87,8 +112,8 @@
             "ref": { "description": "id of the downlink frame this answers.", "$ref": "../common/common.schema.json#/$defs/uuid" },
             "status": { "enum": ["applied", "rejected"] },
             "error_code": {
-              "description": "Machine-readable reason, translated by the UI (key, not text). not_manual_mode: a command arrived while the gateway is in auto mode. expired: expires_at had already passed. actuator_fault: the pump or fan could not be switched.",
-              "enum": ["not_manual_mode", "expired", "actuator_fault"]
+              "description": "Machine-readable reason, translated by the UI (key, not text). not_manual_mode: a command arrived while the gateway is in auto mode. expired: expires_at had already passed. low_water: the pump was not switched on because the tank is below the minimum level or the level is unknown. actuator_fault: the pump or fan could not be switched.",
+              "enum": ["not_manual_mode", "expired", "low_water", "actuator_fault"]
             }
           },
           "if": { "properties": { "status": { "const": "rejected" } } },

@@ -2,15 +2,20 @@
 
 Mosquitto broker plus the gateway service. The service reads what the nodes publish
 ([`contracts/node-gateway`](../contracts/node-gateway)), drops duplicates and malformed messages, queues the rest in a
-SQLite outbox and writes it to Firestore.
+SQLite outbox and writes it to Firestore. It also reads the water tank wired to the Pi (level and TDS) and switches the
+water pump and fan through a relay board, from the dashboard or by itself.
 
 | File | What |
 |---|---|
 | [`setup-mosquitto.sh`](setup-mosquitto.sh), [`mosquitto/`](mosquitto) | Install the broker with password login |
 | [`gateway.py`](gateway.py) | The service (MQTT → validate → de-duplicate → outbox → Firestore) |
+| [`station.py`](station.py) | Tank sampling, the control loop and what goes up to the dashboard |
+| [`control.py`](control.py) | Pump and fan rules (manual and auto) and the safety limits |
+| [`hardware.py`](hardware.py) | Ultrasonic sensor, TDS through an ADS1115, relays; or a simulation of them |
+| [`cloud.py`](cloud.py) | Firestore listeners for the mode, plant settings and commands |
 | [`setup-gateway.sh`](setup-gateway.sh), [`smartflora-gateway.service`](smartflora-gateway.service) | Venv, config skeleton, systemd unit |
 | [`config.example.toml`](config.example.toml) | Becomes `/etc/smartflora/gateway.toml` |
-| [`test_gateway.py`](test_gateway.py) | `python -m unittest` (needs `paho-mqtt`) |
+| [`test_gateway.py`](test_gateway.py), [`test_station.py`](test_station.py) | `python -m unittest` (needs `paho-mqtt`) |
 
 ## Firestore layout
 
@@ -19,7 +24,9 @@ to it. `gateway_id` is `gw-` plus the 12 hex digits of the Pi's MAC address, set
 
 | Path | Written by the gateway |
 |---|---|
-| `gateways/{gateway_id}` | Created empty once; its `name` and `layout` belong to the dashboard |
+| `gateways/{gateway_id}` | `tank` (latest `ts`, `readings`, `faults`) and `control` (`ts`, `mode`, `pump`, `fan`, and `pump_reason` when the pump was forced off). `name`, `layout`, `positions` and `control_config` belong to the dashboard |
+| `gateways/{gateway_id}/tank_readings/{frame_id}` | One document per uploaded tank sample, for the history charts |
+| `gateways/{gateway_id}/commands/{command_id}` | Written by the dashboard (`actuator`, `state`, `ts`, `ttl_s`); the gateway adds `result` (`ts`, `status`, `error_code`) |
 | `gateways/{gateway_id}/nodes/{node_id}` | One document per node (one pot): `latest` (`ts`, `node_id`, `readings`, `faults`; replaced whole each time) and `status` (`state`, `ts`). Its `config` (name, plant, optimal ranges) belongs to the dashboard |
 | `gateways/{gateway_id}/nodes/{node_id}/camera/latest` | The pot's newest picture from its ESP32-CAM: `ts`, `node_id`, `jpeg` (bytes, replaced each time; written directly, not through the outbox) |
 | `gateways/{gateway_id}/nodes/{node_id}/readings/{frame_id}` | One document per uploaded sample of that node, for the history charts and CSV export |
@@ -31,15 +38,60 @@ the newest non-null value of each field from the nodes that are online and recen
 
 The gateway writes Firestore directly with a service account instead of `POST /ingest`. The uplink-frame shape is still
 used as the outbox format, and a frame's `id` is its Firestore document id, so retries and replays are idempotent.
-Downlink (WebSocket commands and config) and the `control_state` / `result` frames are not implemented yet.
+There is no WebSocket either. The downlink frames are Firestore documents the gateway listens to
+([`cloud.py`](cloud.py)): `config` is `gateways/{gateway_id}.control_config.mode` (the plants and ranges come from the
+node documents and `plant_types`), and `command` is a document in `commands`. A command carries `ttl_s` (seconds, at
+most 60) instead of `expires_at`, so it expires by the server's clock rather than the browser's.
+
+## Tank, pump and fan
+
+Wiring (BCM numbers, set in `gateway.toml`; power the Pi off first):
+
+| Part | Connect | Notes |
+|---|---|---|
+| Ultrasonic HC-SR04 / JSN-SR04T | VCC → 5 V, GND, TRIG → GPIO 23, ECHO → GPIO 24 | **ECHO is 5 V**: use a divider (1 kΩ from ECHO to GPIO 24, 2 kΩ from GPIO 24 to GND) |
+| ADS1115 | VDD → 3.3 V, GND, SDA → GPIO 2, SCL → GPIO 3, ADDR → GND (0x48) | |
+| TDS probe board | VCC → 3.3 V, GND, AOUT → ADS1115 A0 | Set `water_temp_c` and calibrate `tds_factor` with a known solution |
+| Relay board | IN1 (pump) → GPIO 17, IN2 (fan) → GPIO 27, VCC, GND | Most boards are `active_low`. Power the pump and fan from their own supply through the relays, never from the Pi |
+
+Measure the tank and set `empty_distance_cm` (sensor to the bottom) and `full_distance_cm` (sensor to full water). The
+level sensor needs at least 2 cm of air above a full tank.
+
+**A 5 V relay board may never switch off.** On some boards the Pi's 3.3 V "high" is not high enough: the relay is on
+from the moment the service takes the pin and only drops when it lets go (service stopped), even though the dashboard
+says "off". Test before connecting the pump. Use a board with a `JD-VCC` jumper (remove it, then `JD-VCC` → 5 V and
+`VCC` → 3.3 V), a board rated for 3.3 V inputs, a 74HCT125 level shifter between the pin and the input, or an NPN
+transistor that pulls the input low (this one needs `active_low = false`).
+
+**Control** ([`control.py`](control.py)):
+
+- **Manual** (the default until the dashboard says otherwise): the dashboard switches the pump and fan. A command that
+  arrives after its `ttl_s` is rejected as `expired`, so a stale "pump on" cannot fire after a reconnect.
+- **Auto:** the pump waters when the average soil moisture of the online pots is below their average lower bound + 5, in
+  pulses of `pump_pulse_s` with `pump_rest_s` between them. The fan runs when the average air temperature is above the
+  upper bound − 1 or the humidity above the upper bound − 3, with hysteresis. It keeps working without internet, using
+  the last mode and plant settings it received.
+- **Safety, in both modes:** the pump never runs below `min_water_level_pct` or when the level is unknown, and never
+  longer than `pump_max_on_s`. Everything is switched off when the mode changes, when the service starts or stops, and if
+  the control loop fails.
+
+These are software limits. If the Pi loses power or crashes hard, what the relays do depends on the board and wiring:
+use normally-open contacts so the pump and fan stay off without a signal, and add a float switch if a flood would matter.
+
+**Without the hardware:** set `driver = "simulate"` under `[hardware]` (made-up tank readings, relays that only exist in
+memory). Remove the `[hardware]` section to run the gateway without any of this.
+
+**Against the Firebase emulator** (no service account key needed): start the emulators (see
+[`dashboard/web/README.md`](../dashboard/web/README.md)), then run
+`FIRESTORE_EMULATOR_HOST=127.0.0.1:8080 python gateway.py my-config.toml` with `driver = "simulate"`.
 
 ## Setup on the Pi
 
 1. Mosquitto: `./setup-mosquitto.sh` (once).
 2. Firebase service account key (Firebase console → Project settings → Service accounts → Generate new private key).
    Copy it to `/etc/smartflora/firebase-key.json` with mode 600. It grants full access to the project: never commit it.
-3. Copy `contracts/` to the Pi next to `gateway/` (`~/contracts`): the service reads the accepted readings fields and ranges from `contracts/common/common.schema.json`, so a new sensor type needs no gateway change. Then `./setup-gateway.sh`, then edit `/etc/smartflora/gateway.toml`: the MQTT password (`gateway_id` is filled in from the Pi's MAC; check it)
+3. Wire the tank sensors and relays (above) and copy `contracts/` to the Pi next to `gateway/` (`~/contracts`): the service reads the accepted readings fields and ranges from `contracts/common/common.schema.json`, so a new sensor type needs no gateway change. Then `./setup-gateway.sh`, then edit `/etc/smartflora/gateway.toml`: the MQTT password, the tank dimensions and the pins (`gateway_id` is filled in from the Pi's MAC; check it). Log out and in once so the new `gpio`/`i2c` group membership applies
 
 4. `sudo systemctl start smartflora-gateway`, then `journalctl -u smartflora-gateway -f`.
 
-At the default 30 s upload interval each node costs about 5,800 Firestore writes a day (the free quota is 20,000). A pot camera adds 1,440 a day at the default `image_interval_s = 60`.
+At the default 30 s upload interval each node costs about 5,800 Firestore writes a day (the free quota is 20,000). A pot camera adds 1,440 a day at the default `image_interval_s = 60`, and the tank another 5,800 (its pump and fan changes are few).

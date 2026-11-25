@@ -24,12 +24,14 @@ import { MAX_SCENE_POTS, METRICS, rangeOf, type Metric } from "@/lib/model";
 import { modelFor, plantName, rangesFor } from "@/lib/plants";
 import { badCount, isLive, levelOf, moveBefore, moveBy, orderPots, valueOf, type Pot } from "@/lib/pots";
 import { useSettings } from "@/lib/settings";
+import { LOW_WATER_PCT, stationOnline } from "@/lib/station";
 import { cn } from "@/lib/utils";
 import AppHeader from "./AppHeader";
 import Brand from "./Brand";
 import HistoryChart from "./HistoryChart";
 import RangeEditor from "./RangeEditor";
 import Section from "./Section";
+import StationPanel from "./StationPanel";
 import type { SceneHouse } from "./Greenhouse3D";
 
 // Three.js needs the browser, so the scene is loaded on the client only.
@@ -115,7 +117,16 @@ export default function Dashboard({ user, initialPotId = null }: { user: User; i
   const run = (p: Promise<unknown>) => void p.catch((e: Error) => toast.error(t("save_error", { e: e.message })));
 
   const allPots = list.flatMap((g) => ordered(g).map((p) => ({ g, p })));
-  const alerts = allPots.flatMap(({ g, p }) => {
+  // Tank problems come first: they can stop the watering of every pot in the greenhouse.
+  const tankAlerts = list.flatMap((g) => {
+    const tank = g.tank;
+    if (!tank || !stationOnline(tank, g.control, now)) return [];
+    const low = tank.level !== null && tank.level < LOW_WATER_PCT
+      ? [{ status: "warn" as const, key: g.id + "water", body: <><b>{ghName(g)}</b> · {t("st_low_water")} ({tank.level.toFixed(0)} %)</> }]
+      : [];
+    return [...low, ...tank.faults.map((f) => ({ status: "bad" as const, key: g.id + f.sensor, body: <><b>{ghName(g)}</b> · {t("sensor_" + f.sensor)}: {t("code_" + f.code)}</> }))];
+  });
+  const potAlerts = allPots.flatMap(({ g, p }) => {
     const who = <><b>{ghName(g)}</b> · {potName(p)}</>;
     if (!isLive(p, now)) return [{ status: "warn" as const, key: g.id + p.id, body: <>{who} · {t("al_offline")}</> }];
     return METRICS.flatMap((m) => {
@@ -127,6 +138,7 @@ export default function Dashboard({ user, initialPotId = null }: { user: User; i
       }];
     });
   });
+  const alerts = [...tankAlerts, ...potAlerts];
   const soils = allPots.map(({ p }) => valueOf(p, METRICS[0], now)).filter((v): v is number => v !== null);
   const avgSoil = soils.length ? (soils.reduce((a, b) => a + b, 0) / soils.length).toFixed(0) : "—";
 
@@ -375,6 +387,8 @@ export default function Dashboard({ user, initialPotId = null }: { user: User; i
             />
           </div>
           )}
+
+          {gh && <StationPanel key={gh.id} gh={gh} lang={lang} now={now} />}
 
           <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_400px]">
             <div className="min-w-0 space-y-6">

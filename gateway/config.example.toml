@@ -13,6 +13,36 @@ password = "your-mqtt-password"
 # Service account key from Firebase console > Project settings > Service accounts. Never commit it.
 key_file = "/etc/smartflora/firebase-key.json"
 
+# The tank sensors and the pump and fan relays wired to this Pi (wiring: see README). Remove the [hardware] section to
+# run without them.
+[hardware]
+driver = "pi" # "pi", or "simulate" for made-up values without any hardware
+
+[tank]
+trig_pin = 23 # BCM numbers
+echo_pin = 24 # through a voltage divider: the sensor's echo is 5 V
+# Distance from the ultrasonic sensor to the bottom of the empty tank, and to the water when full. Measure your tank.
+empty_distance_cm = 40.0
+full_distance_cm = 8.0
+ads_address = 0x48 # ADS1115 I2C address
+tds_channel = 0 # ADS1115 input A0
+water_temp_c = 25.0 # used to compensate the TDS reading
+tds_factor = 1.0 # calibrate against a solution of known TDS
+sample_interval_s = 5 # sampled this often; uploaded every upload.telemetry_interval_s
+
+[relays]
+pump_pin = 17
+fan_pin = 27
+active_low = true # most relay boards switch on when the input is LOW
+
+[control]
+default_mode = "manual" # until the dashboard sets "auto" or "manual"
+min_water_level_pct = 10 # the pump never runs below this (or when the level is unknown)
+require_water_level = true # set false only if no level sensor is fitted
+pump_max_on_s = 60 # the longest the pump may run at a time
+pump_pulse_s = 10 # auto mode waters in pulses this long...
+pump_rest_s = 120 # ...then waits this long for the soil sensors to notice
+
 [upload]
 # At most one telemetry sample per node is uploaded this often. Each upload costs 2 Firestore writes, and the
 # free quota is 20,000 writes/day: 30 s is about 5,800/day per node.

@@ -40,6 +40,24 @@
     "payload": { "node_id": "node-a4cf12b07e10", "state": "offline" }
   },
   {
+    "id": "2d7f4a91-6b0c-4e38-9a15-c8e3f1d07b07",
+    "type": "tank_telemetry",
+    "ts": "2026-11-15T03:20:05Z",
+    "payload": {
+      "readings": { "water_level_pct": 72.5, "water_distance_cm": 16.8, "water_tds_ppm": 412 },
+      "faults": []
+    }
+  },
+  {
+    "id": "9e1c5b28-0f4d-4a76-b3c9-7d2a6e8f1c08",
+    "type": "tank_telemetry",
+    "ts": "2026-11-15T03:20:35Z",
+    "payload": {
+      "readings": { "water_level_pct": null, "water_distance_cm": null, "water_tds_ppm": 415 },
+      "faults": [{ "sensor": "ultrasonic", "code": "no_response" }]
+    }
+  },
+  {
     "id": "7a2b9d44-5e60-4c18-a3f7-1d8e0b6c2a04",
     "type": "control_state",
     "ts": "2026-11-15T03:21:05Z",

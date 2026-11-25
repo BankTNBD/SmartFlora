@@ -63,6 +63,14 @@ Sensor values (`readings`):
 | `air_temp_c`, `air_humidity_pct` | DHT22 | °C / % |
 | `light_lux` | BH1750 | lx |
 
+Sensors wired to the gateway (`tankReadings`, sent as `tank_telemetry` frames, not over MQTT):
+
+| Field | Sensor | Unit |
+|---|---|---|
+| `water_level_pct` | derived from the ultrasonic distance and the tank dimensions | % |
+| `water_distance_cm` | Ultrasonic (HC-SR04 / JSN-SR04T) | cm |
+| `water_tds_ppm` | TDS probe via ADS1115 | ppm |
+
 ## gateway-cloud
 
 Two channels, each with one job. The gateway is the only side that opens connections (it sits behind a home/farm router), and both use `Authorization: Bearer <gateway token>`. `gateway_id` is `gw-<12 hex digits of the MAC address>`.
@@ -79,6 +87,7 @@ Everything the gateway says goes up through HTTP (one reliable path); the WebSoc
 | `type` | Meaning |
 |---|---|
 | `telemetry` | One node sample. `boot`, `seq` and `uptime_s` are not forwarded. |
+| `tank_telemetry` | Tank water level and TDS, from the sensors wired to the gateway. |
 | `node_status` | A node went `online` / `offline`. |
 | `control_state` | Mode, pump and fan of this gateway. Latest `ts` wins. |
 | `result` | Answer to a downlink frame: `applied`, or `rejected` with an `error_code`. |
@@ -95,8 +104,9 @@ How it behaves:
 - **Idempotent.** The cloud keys on `id`, so retries and replays after a gateway restart are harmless.
 - **Commands are live, config is state.** A `command` that arrives after `expires_at` is rejected as `expired`, so a stale "pump on" cannot fire after a reconnect. A `config` is safe to repeat, which is how a gateway that was offline catches up.
 - **A command with no `result` by its `expires_at` counts as timed out** on the cloud side.
-- **Unknown frame types** are answered `rejected / unsupported_type`. New types (tank level and TDS, camera images) are added to `uplink-frame` when their connections are designed, which means deploying the cloud before the gateway.
+- **Unknown frame types** are answered `rejected / unsupported_type`. New types (camera images) are added to `uplink-frame` when their connections are designed, which means deploying the cloud before the gateway.
 - **Errors are keys, not text.** `error_code` is translated by the UI ([DESIGN.md §6](../docs/design/DESIGN.md)).
+- **Firestore transport.** The gateway currently talks to Firestore directly instead of HTTP and WebSocket; [`gateway/README.md`](../gateway/README.md) says which document stands for which frame.
 
 
 ## Conventions for every connection
