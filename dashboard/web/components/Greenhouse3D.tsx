@@ -1,15 +1,23 @@
 "use client";
 // Three.js greenhouse scene, ported from dashboard/demo.html (docs/design/DESIGN.md §8).
+import { Move, RotateCcw } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
-import type { Species } from "@/lib/model";
+import { Button } from "@/components/ui/button";
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
+import { clampPos, gridSlot, overlaps, scaleFor, type Pos } from "@/lib/layout";
+import { MAX_SCENE_POTS } from "@/lib/model";
+import { roofPane } from "@/lib/roof";
+import { cn } from "@/lib/utils";
+import type { PlantModel, Shape } from "@/lib/plants";
 
 /** One pot = one sensor node. */
 export interface ScenePot {
-  species: Species;
+  model: PlantModel; // shape and colours of the plant type
   soil: number | null;
   bad: number; // number of out-of-range values
+  pos: Pos | null; // saved place on the floor; null = the automatic grid
 }
 
 /** One greenhouse = one gateway. Pots are drawn in array order. */
@@ -25,7 +33,9 @@ interface Props {
   currentPot: number; // selected pot in it, -1 for none
   caption: string;
   onSelect: (house: number, pot: number) => void;
-  text: { morning: string; golden: string; dusk: string; hint: string };
+  onMove: (house: number, positions: Pos[]) => void; // a pot was moved: the places of all pots in that greenhouse
+  onReset: (house: number) => void; // back to the automatic grid
+  text: { morning: string; golden: string; dusk: string; hint: string; edit: string; done: string; reset: string; editHint: string };
 }
 
 type Tod = "morning" | "golden" | "dusk";
@@ -43,6 +53,20 @@ interface BuiltPot {
   phase: number;
   scale: number;
   ring: THREE.Mesh; // shown while this pot is selected
+  home: Pos; // its slot in the automatic grid
+  k: number; // scale of the pot, which shrinks when there are many
+  override: Pos | null; // where it was just dropped, until the saved position arrives
+  overrideAt: number;
+}
+
+/** A pot being dragged across the floor. */
+interface Drag {
+  b: Built;
+  i: number;
+  off: Pos; // from the pointer to the pot's centre
+  from: Pos;
+  pos: Pos;
+  moved: boolean;
 }
 interface Built {
   g: THREE.Group;
@@ -53,19 +77,19 @@ interface Built {
   lant: THREE.Group;
 }
 
-const MAX_POTS = 9;
 const W = 5.6, D = 5.6, H = 2.2, RH = 3.4, hw = W / 2, hd = D / 2, SPACING = 7.2;
 
-export default function Greenhouse3D({ houses, current, currentPot, caption, onSelect, text }: Props) {
+export default function Greenhouse3D({ houses, current, currentPot, caption, onSelect, onMove, onReset, text }: Props) {
   const hostRef = useRef<HTMLDivElement>(null);
   const capRef = useRef<HTMLDivElement>(null);
   const [tod, setTod] = useState<Tod>("golden");
+  const [editing, setEditing] = useState(false); // drag pots to place them
   // Live values the render loop reads every frame; the scene itself is rebuilt only when `layoutKey` changes.
-  const live = useRef({ houses, current, currentPot, caption, onSelect, tod });
+  const live = useRef({ houses, current, currentPot, caption, onSelect, onMove, tod, editing });
   useEffect(() => {
-    live.current = { houses, current, currentPot, caption, onSelect, tod };
+    live.current = { houses, current, currentPot, caption, onSelect, onMove, tod, editing };
   });
-  const layoutKey = houses.map((h) => `${h.label}|${h.pots.map((p) => p.species).join(",")}`).join("\n");
+  const layoutKey = houses.map((h) => `${h.label}|${h.pots.map((p) => `${p.model.shape}${p.model.leaf}${p.model.fruit}`).join(",")}`).join("\n");
   const api = useRef<{ rebuild: (key: string) => void; setTod: (k: Tod) => void } | null>(null);
 
   useEffect(() => {
@@ -90,6 +114,7 @@ export default function Greenhouse3D({ houses, current, currentPot, caption, onS
 
     let sunBase = 1.55;
     let built: Built[] = [];
+    let drag: Drag | null = null;
     let builtKey: string | null = null;
     let currentTod: Tod = live.current.tod;
     const applyTod = (k: Tod) => {
@@ -141,30 +166,31 @@ export default function Greenhouse3D({ houses, current, currentPot, caption, onS
       }
     };
     const stem = (group: THREE.Group, h: number) => group.add(mesh(new THREE.CylinderGeometry(0.03, 0.045, h, 8), M("#5b7f3b"), 0, h / 2, 0));
-    const PLANTS: Record<Species, (mats: LeafMats, g: THREE.Group) => void> = {
-      Tomato: (mats, g) => {
+    const lighter = (c: string, k: number) => "#" + new THREE.Color(c).lerp(new THREE.Color("#ffffff"), k).getHexString();
+    const PLANTS: Record<Shape, (mats: LeafMats, g: THREE.Group, m: PlantModel) => void> = {
+      fruiting: (mats, g, m) => {
         stem(g, 0.9);
-        [0.35, 0.55, 0.75, 0.9].forEach((y, i) => rosette(mats, g, 4, 0.3, 0.13, 0.5, y, "#4f8f3a", i));
-        for (let i = 0; i < 5; i++) { const a = i * 1.3; g.add(mesh(new THREE.SphereGeometry(0.09, 12, 10), M("#d8432f", 0.45), Math.cos(a) * 0.25, 0.45 + i * 0.08, Math.sin(a) * 0.25)); }
+        [0.35, 0.55, 0.75, 0.9].forEach((y, i) => rosette(mats, g, 4, 0.3, 0.13, 0.5, y, m.leaf, i));
+        for (let i = 0; i < 5; i++) { const a = i * 1.3; g.add(mesh(new THREE.SphereGeometry(0.09, 12, 10), M(m.fruit, 0.45), Math.cos(a) * 0.25, 0.45 + i * 0.08, Math.sin(a) * 0.25)); }
       },
-      Basil: (mats, g) => {
+      herb: (mats, g, m) => {
         stem(g, 0.45);
-        [0.12, 0.25, 0.38].forEach((y, i) => rosette(mats, g, 6, 0.25 - 0.03 * i, 0.17 - 0.02 * i, 0.35 + 0.12 * i, y, "#3f8f3a", i * 0.5));
+        [0.12, 0.25, 0.38].forEach((y, i) => rosette(mats, g, 6, 0.25 - 0.03 * i, 0.17 - 0.02 * i, 0.35 + 0.12 * i, y, m.leaf, i * 0.5));
       },
-      Lettuce: (mats, g) => {
-        [0, 0.07, 0.14].forEach((y, i) => rosette(mats, g, 8, 0.32 - 0.05 * i, 0.2 - 0.03 * i, 0.18 + 0.2 * i, y + 0.02, ["#8bc34a", "#9ccc5a", "#aed86b"][i], i * 0.4));
+      rosette: (mats, g, m) => {
+        [0, 0.07, 0.14].forEach((y, i) => rosette(mats, g, 8, 0.32 - 0.05 * i, 0.2 - 0.03 * i, 0.18 + 0.2 * i, y + 0.02, lighter(m.leaf, 0.12 * i), i * 0.4));
       },
-      "Chili pepper": (mats, g) => {
+      pod: (mats, g, m) => {
         stem(g, 0.8);
-        [0.3, 0.5, 0.7].forEach((y, i) => rosette(mats, g, 4, 0.22, 0.08, 0.45, y, "#3f8a36", i));
+        [0.3, 0.5, 0.7].forEach((y, i) => rosette(mats, g, 4, 0.22, 0.08, 0.45, y, m.leaf, i));
         for (let i = 0; i < 5; i++) {
-          const a = i * 1.26, c = mesh(new THREE.ConeGeometry(0.04, 0.22, 8), M("#d62f1f", 0.4), Math.cos(a) * 0.18, 0.42 + i * 0.06, Math.sin(a) * 0.18);
+          const a = i * 1.26, c = mesh(new THREE.ConeGeometry(0.04, 0.22, 8), M(m.fruit, 0.4), Math.cos(a) * 0.18, 0.42 + i * 0.06, Math.sin(a) * 0.18);
           c.rotation.x = Math.PI; g.add(c);
         }
       },
     };
 
-    // one white greenhouse: slab, frame, glazed walls and gable roof, with 4 pots of the house's species
+    // one white greenhouse: slab, frame, glazed walls and gable roof, with one pot per sensor node
     const makeHouse = (h: SceneHouse, index: number): Built => {
       const g = new THREE.Group();
       const b: Built = { g, index, pots: [], disposables: [], ring: null as unknown as THREE.Mesh, lant: null as unknown as THREE.Group };
@@ -191,19 +217,19 @@ export default function Greenhouse3D({ houses, current, currentPot, caption, onS
         const m = new THREE.Mesh(new THREE.ShapeGeometry(sh), glass);
         m.position.set(0, H, z); g.add(m);
       });
-      const slope = Math.hypot(hw, RH - H), ang = Math.atan2(RH - H, hw);
-      [-1, 1].forEach((sd) => {
-        const m = new THREE.Mesh(new THREE.PlaneGeometry(slope, D), glass);
-        m.rotation.order = "YXZ"; m.rotation.set(-Math.PI / 2, 0, -sd * ang); m.position.set((sd * hw) / 2, (H + RH) / 2, 0); g.add(m);
+      ([-1, 1] as const).forEach((sd) => {
+        const pane = roofPane(hw, sd), m = new THREE.Mesh(new THREE.PlaneGeometry(pane.slope, D), glass);
+        m.rotation.order = pane.order; m.rotation.set(...pane.rotation); m.position.set(...pane.position); g.add(m);
       });
       bar(-0.5, 0, hd + 0.02, -0.5, 1.9, hd + 0.02, 0.06); bar(0.5, 0, hd + 0.02, 0.5, 1.9, hd + 0.02, 0.06); bar(-0.5, 1.9, hd + 0.02, 0.5, 1.9, hd + 0.02, 0.06);
-      // one pot per sensor node, in the greenhouse's saved order; a grid that shrinks as pots are added
-      const n = Math.min(h.pots.length, MAX_POTS), cols = n <= 4 ? Math.min(2, Math.max(1, n)) : 3, rows = Math.ceil(n / cols);
-      const gap = cols === 2 ? 1.6 : 1.35, k = n <= 4 ? 1 : 0.8;
-      h.pots.slice(0, MAX_POTS).forEach((pot, i) => {
+      // one pot per sensor node, in the greenhouse's saved order; each stands in the automatic grid (which shrinks as
+      // pots are added) until it has a saved position of its own
+      const n = Math.min(h.pots.length, MAX_SCENE_POTS), k = scaleFor(n);
+      h.pots.slice(0, MAX_SCENE_POTS).forEach((pot, i) => {
         const mats: LeafMats = new Map();
         const holder = new THREE.Group();
-        holder.position.set(((i % cols) - (cols - 1) / 2) * gap, 0.1, (Math.floor(i / cols) - (rows - 1) / 2) * gap);
+        const home = gridSlot(i, n), start = clampPos(pot.pos ?? home, k);
+        holder.position.set(start[0], 0.1, start[1]);
         holder.scale.setScalar(k);
         holder.userData.pot = i;
         holder.add(mesh(new THREE.CylinderGeometry(0.55, 0.42, 0.65, 24), M("#c46849", 0.8), 0, 0.325, 0));
@@ -212,12 +238,12 @@ export default function Greenhouse3D({ houses, current, currentPot, caption, onS
         holder.add(mesh(new THREE.CylinderGeometry(0.51, 0.5, 0.1, 20), M("#3d2719", 0.95), 0, 0.58, 0));
         const plant = new THREE.Group();
         plant.position.y = 0.62; plant.rotation.y = Math.random() * 6;
-        PLANTS[pot.species](mats, plant);
+        PLANTS[pot.model.shape](mats, plant, pot.model);
         holder.add(plant);
         const ring = new THREE.Mesh(new THREE.RingGeometry(0.72, 0.82, 32), goldMat);
         ring.rotation.x = -Math.PI / 2; ring.position.y = 0.02; ring.visible = false;
         holder.add(ring);
-        b.pots.push({ holder, plant, mats, phase: Math.random() * 6, scale: 0.9, ring });
+        b.pots.push({ holder, plant, mats, phase: Math.random() * 6, scale: 0.9, ring, home, k, override: null, overrideAt: 0 });
         g.add(holder);
       });
       b.ring = new THREE.Mesh(new THREE.RingGeometry(4.45, 4.7, 4, 1, Math.PI / 4), goldMat);
@@ -248,6 +274,8 @@ export default function Greenhouse3D({ houses, current, currentPot, caption, onS
     const rebuild = (key: string) => {
       if (key === builtKey) return;
       builtKey = key;
+      drag = null;
+      controls.enabled = true;
       built.forEach((b) => {
         scene.remove(b.g);
         b.g.traverse((o) => { if (o instanceof THREE.Mesh) o.geometry.dispose(); });
@@ -275,16 +303,78 @@ export default function Greenhouse3D({ houses, current, currentPot, caption, onS
     api.current = { rebuild, setTod: applyTod };
     applyTod(currentTod);
 
-    // click a greenhouse to select it (ignore drags used for orbiting)
+    // Where a pot stands now: its saved place (or grid slot), or where it was just dropped until the save arrives.
+    const effective = (b: Built, j: number): Pos => {
+      const bp = b.pots[j];
+      const base = clampPos(live.current.houses[b.index]?.pots[j]?.pos ?? bp.home, bp.k);
+      if (bp.override && clock.elapsedTime - bp.overrideAt < 3 && Math.hypot(base[0] - bp.override[0], base[1] - bp.override[1]) > 0.01) return bp.override;
+      return base;
+    };
+
+    // click a greenhouse to select it (ignore drags used for orbiting); while arranging, drag a pot across the floor
     const ray = new THREE.Raycaster(), ptr = new THREE.Vector2();
-    let down: [number, number] | null = null;
-    const onDown = (e: PointerEvent) => { down = [e.clientX, e.clientY]; };
-    const onUp = (e: PointerEvent) => {
-      if (!down || Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 5) return;
+    const floor = new THREE.Plane(new THREE.Vector3(0, 1, 0), -0.1); // the plane pots stand on
+    let down: [number, number] = [0, 0], pressed = false;
+    const aim = (e: PointerEvent) => {
       const r = renderer.domElement.getBoundingClientRect();
       ptr.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
       ray.setFromCamera(ptr, camera);
-      const hit = ray.intersectObjects(built.map((b) => b.g), true)[0];
+    };
+    const onFloor = (b: Built, e: PointerEvent): Pos | null => {
+      aim(e);
+      const pt = new THREE.Vector3();
+      if (!ray.ray.intersectPlane(floor, pt)) return null;
+      b.g.worldToLocal(pt);
+      return [pt.x, pt.z];
+    };
+    const onDown = (e: PointerEvent) => {
+      down = [e.clientX, e.clientY];
+      pressed = true;
+      const { editing: ed, current: ci } = live.current;
+      const b = built[ci];
+      if (!ed || !b || e.button !== 0) return;
+      aim(e);
+      const hit = ray.intersectObjects(b.pots.map((p) => p.holder), true)[0];
+      let o: THREE.Object3D | null = hit?.object ?? null;
+      while (o && o.userData.pot === undefined) o = o.parent;
+      const at = onFloor(b, e);
+      if (!o || !at) return;
+      const i: number = o.userData.pot, p = b.pots[i].holder.position;
+      drag = { b, i, off: [p.x - at[0], p.z - at[1]], from: effective(b, i), pos: [p.x, p.z], moved: false };
+      controls.enabled = false; // the camera must not orbit while a pot is being carried
+      renderer.domElement.setPointerCapture(e.pointerId);
+    };
+    const onMovePtr = (e: PointerEvent) => {
+      if (!drag) return;
+      const at = onFloor(drag.b, e);
+      if (!at) return;
+      drag.pos = clampPos([at[0] + drag.off[0], at[1] + drag.off[1]], drag.b.pots[drag.i].k);
+      if (Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 5) drag.moved = true;
+    };
+    const endDrag = () => {
+      const d = drag;
+      drag = null;
+      controls.enabled = true;
+      return d;
+    };
+    const onUp = (e: PointerEvent) => {
+      const d = endDrag();
+      if (d?.moved) {
+        // dropped on another pot: it goes back; otherwise save the places of every pot in this greenhouse
+        const others = d.b.pots.flatMap((_, j) => (j === d.i ? [] : [effective(d.b, j)]));
+        if (!overlaps(d.pos, others, d.b.pots[d.i].k)) {
+          const bp = d.b.pots[d.i];
+          bp.override = d.pos;
+          bp.overrideAt = clock.elapsedTime;
+          live.current.onMove(d.b.index, d.b.pots.map((_, j) => (j === d.i ? d.pos : effective(d.b, j))));
+        }
+        return;
+      }
+      if (!pressed || Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 5) return;
+      pressed = false;
+      aim(e);
+      // pots first: the glass walls and roof are nearer to the camera, so they would otherwise always be hit first
+      const hit = ray.intersectObjects(built.flatMap((b) => b.pots.map((p) => p.holder)), true)[0] ?? ray.intersectObjects(built.map((b) => b.g), true)[0];
       if (!hit) return;
       let o: THREE.Object3D | null = hit.object, pot = -1;
       while (o && o.userData.index === undefined) {
@@ -293,8 +383,11 @@ export default function Greenhouse3D({ houses, current, currentPot, caption, onS
       }
       if (o) live.current.onSelect(o.userData.index, pot);
     };
-    renderer.domElement.addEventListener("pointerdown", onDown);
+    // capture phase, so this runs before OrbitControls sees the press
+    renderer.domElement.addEventListener("pointerdown", onDown, true);
+    renderer.domElement.addEventListener("pointermove", onMovePtr);
     renderer.domElement.addEventListener("pointerup", onUp);
+    renderer.domElement.addEventListener("pointercancel", endDrag);
 
     const resize = () => {
       const w = host.clientWidth, h = host.clientHeight;
@@ -320,6 +413,10 @@ export default function Greenhouse3D({ houses, current, currentPot, caption, onS
         b.pots.forEach((bp, i) => {
           const pot = h.pots[i];
           if (!pot) return;
+          const carried = drag?.b === b && drag.i === i, at = carried ? drag!.pos : effective(b, i), f = carried ? 1 : Math.min(1, dt * 12);
+          bp.holder.position.x += (at[0] - bp.holder.position.x) * f;
+          bp.holder.position.z += (at[1] - bp.holder.position.z) * f;
+          bp.holder.position.y += ((carried ? 0.3 : 0.1) - bp.holder.position.y) * Math.min(1, dt * 14);
           bp.scale += (0.6 + 0.5 * Math.min(1, (pot.soil ?? 60) / 80) - bp.scale) * Math.min(1, dt * 2);
           bp.plant.scale.setScalar(bp.scale);
           bp.plant.rotation.z = Math.sin(t * 1.2 + bp.phase) * 0.015;
@@ -338,8 +435,10 @@ export default function Greenhouse3D({ houses, current, currentPot, caption, onS
     return () => {
       cancelAnimationFrame(raf);
       ro.disconnect();
-      renderer.domElement.removeEventListener("pointerdown", onDown);
+      renderer.domElement.removeEventListener("pointerdown", onDown, true);
+      renderer.domElement.removeEventListener("pointermove", onMovePtr);
       renderer.domElement.removeEventListener("pointerup", onUp);
+      renderer.domElement.removeEventListener("pointercancel", endDrag);
       controls.dispose();
       built.forEach((b) => b.disposables.forEach((d) => d.dispose()));
       renderer.dispose();
@@ -356,16 +455,27 @@ export default function Greenhouse3D({ houses, current, currentPot, caption, onS
   }, [tod]);
 
   return (
-    <div className="stage" ref={hostRef}>
-      <div className="ov" role="group" aria-label="Time of day">
-        {(["morning", "golden", "dusk"] as const).map((k) => (
-          <button key={k} className="chip" aria-pressed={tod === k} onClick={() => setTod(k)}>
-            {text[k]}
-          </button>
-        ))}
+    <div
+      ref={hostRef}
+      className={cn(
+        "relative h-[min(62vh,520px)] touch-none overflow-hidden rounded-xl border border-border shadow-card [&_canvas]:block [&_canvas]:h-full [&_canvas]:w-full",
+        editing && "[&_canvas]:cursor-move",
+      )}
+    >
+      <ToggleGroup
+        type="single" variant="outline" size="sm" value={tod} aria-label="Time of day"
+        onValueChange={(v) => v && setTod(v as Tod)} className="absolute top-3 left-3 flex-wrap bg-card"
+      >
+        {(["morning", "golden", "dusk"] as const).map((k) => <ToggleGroupItem key={k} value={k}>{text[k]}</ToggleGroupItem>)}
+      </ToggleGroup>
+      <div className="absolute top-3 right-3 flex gap-1.5">
+        {editing && <Button type="button" size="sm" variant="outline" className="bg-card" onClick={() => onReset(current)}><RotateCcw />{text.reset}</Button>}
+        <Button type="button" size="sm" variant={editing ? "default" : "outline"} className={cn(!editing && "bg-card")} aria-pressed={editing} onClick={() => setEditing((e) => !e)}>
+          <Move />{editing ? text.done : text.edit}
+        </Button>
       </div>
-      <div className="cap" ref={capRef} />
-      <div className="hint">{text.hint}</div>
+      <div ref={capRef} className="absolute bottom-2.5 left-3 rounded-full border border-border bg-card px-2.5 py-1 text-xs text-card-foreground empty:hidden" />
+      <div className="absolute right-3 bottom-2.5 text-xs text-muted-foreground">{editing ? text.editHint : text.hint}</div>
     </div>
   );
 }

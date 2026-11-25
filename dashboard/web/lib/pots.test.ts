@@ -1,10 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { badCount, isLive, moveBefore, moveBy, orderPots, valueOf, type Pot } from "./pots";
+import { BUILTIN } from "./plants";
 import { level, METRICS, rangeOf, STALE_MS, validRange } from "./model";
 
 const NOW = Date.UTC(2026, 10, 19, 12, 0, 0);
 const pot = (id: string, over: Partial<Pot> = {}): Pot => ({
-  id, name: null, plant: "Tomato", ranges: {}, ts: new Date(NOW - 10_000), readings: { soil_moisture_pct: 60 }, state: "online", ...over,
+  id, name: null, plant: "Tomato", plantRanges: BUILTIN.Tomato.ranges, ranges: {}, archived: false, ts: new Date(NOW - 10_000), readings: { soil_moisture_pct: 60 }, state: "online", ...over,
 });
 const [SOIL, TEMP] = [METRICS[0], METRICS[1]];
 
@@ -24,8 +25,8 @@ describe("isLive and valueOf", () => {
 
 describe("ranges and levels", () => {
   it("uses the plant default unless the pot overrides it", () => {
-    expect(rangeOf("Tomato", {}, "soil")).toEqual([55, 75]);
-    expect(rangeOf("Tomato", { soil: [30, 40] }, "soil")).toEqual([30, 40]);
+    expect(rangeOf(pot("a"), "soil")).toEqual([55, 75]);
+    expect(rangeOf(pot("a", { ranges: { soil: [30, 40] } }), "soil")).toEqual([30, 40]);
   });
   it("judges a reading against the pot's own range", () => {
     expect(badCount(pot("a"), NOW)).toBe(0); // 60 is inside Tomato's 55-75

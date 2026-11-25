@@ -1,14 +1,35 @@
 "use client";
+import { Box, ChevronLeft, ChevronRight, ChevronDown, GripVertical, LayoutDashboard, Leaf, Sprout, X } from "lucide-react";
 import dynamic from "next/dynamic";
+import Link from "next/link";
 import { useMemo, useState, useSyncExternalStore } from "react";
-import { saveGatewayName, saveLayout, savePlant, savePotName, saveRange } from "@/lib/actions";
-import { type Greenhouse, useCamera, useGreenhouses, useHistory, usePots } from "@/lib/farm";
+import { toast } from "sonner";
+import { Alert } from "@/components/ui/alert";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { ScrollArea } from "@/components/ui/scroll-area";
+import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Skeleton } from "@/components/ui/skeleton";
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { saveArchived, saveGatewayName, saveLayout, savePlant, savePositions, savePotName, saveRange } from "@/lib/actions";
+import { type Greenhouse, useCamera, useGreenhouses, useHistory, usePlantTypes, usePots } from "@/lib/farm";
 import { type Lang, localeOf, translate } from "@/lib/i18n";
-import { METRICS, rangeOf, SPECIES_LIST, toSpecies, type Metric } from "@/lib/model";
+import { MAX_SCENE_POTS, METRICS, rangeOf, type Metric } from "@/lib/model";
+import { modelFor, plantName, rangesFor } from "@/lib/plants";
 import { badCount, isLive, levelOf, moveBefore, moveBy, orderPots, valueOf, type Pot } from "@/lib/pots";
 import { useSettings } from "@/lib/settings";
+import { cn } from "@/lib/utils";
+import AppHeader from "./AppHeader";
+import Brand from "./Brand";
 import HistoryChart from "./HistoryChart";
 import RangeEditor from "./RangeEditor";
+import Section from "./Section";
 import type { SceneHouse } from "./Greenhouse3D";
 
 // Three.js needs the browser, so the scene is loaded on the client only.
@@ -22,25 +43,49 @@ const subscribeClock = (cb: () => void) => {
 const clockNow = () => Math.floor(Date.now() / 15_000) * 15_000;
 const useNow = () => useSyncExternalStore(subscribeClock, clockNow, () => 0);
 
+// Wide screens dock the pot panel beside the 3D scene; narrower ones slide it in over the page.
+const WIDE = "(min-width: 1024px)";
+const subscribeWide = (cb: () => void) => {
+  const m = window.matchMedia(WIDE);
+  m.addEventListener("change", cb);
+  return () => m.removeEventListener("change", cb);
+};
+const useWide = () => useSyncExternalStore(subscribeWide, () => window.matchMedia(WIDE).matches, () => true);
+
 const WINDOWS = { "1h": 3_600_000, "6h": 21_600_000, "24h": 86_400_000 } as const;
 type WindowKey = keyof typeof WINDOWS;
 
 const range = (lang: Lang, r: readonly [number, number]) => `${r[0].toLocaleString(localeOf(lang))}–${r[1].toLocaleString(localeOf(lang))}`;
 const potTag = (p: Pot) => p.id.slice(-4).toUpperCase();
 
+// Status colour + text: a pot's state is never shown by colour alone.
+type Status = "ok" | "warn" | "bad" | "off";
+const ALERT_VARIANT = { ok: "success", warn: "warning", bad: "destructive" } as const;
+const DOT: Record<Status, string> = { ok: "bg-primary", warn: "bg-warning", bad: "bg-destructive", off: "bg-muted-foreground" };
+const TEXT: Record<Status, string> = { ok: "text-primary", warn: "text-warning", bad: "text-destructive", off: "text-muted-foreground" };
+const AUTO_GRID = "grid gap-3.5 grid-cols-[repeat(auto-fit,minmax(210px,1fr))]";
+
 interface User {
   email: string;
   signOut: () => void;
 }
 
-export default function Dashboard({ user }: { user: User }) {
-  const [{ lang, curId, curNode }, update] = useSettings();
+/** `initialPotId` opens the panel of that pot right away (a link to a pot, or a test). */
+export default function Dashboard({ user, initialPotId = null }: { user: User; initialPotId?: string | null }) {
+  const [{ lang, curId }, update] = useSettings();
+  const wide = useWide();
+  const [selected, setSelected] = useState<string | null>(initialPotId); // the pot whose panel is open
   const now = useNow();
-  const { greenhouses, events: ghEvents, error: ghError } = useGreenhouses();
+  const { greenhouses, events: ghEvents, error: ghError, offline } = useGreenhouses();
   const list: Greenhouse[] = useMemo(() => greenhouses ?? [], [greenhouses]);
-  const { pots, events: potEvents, error: potsError } = usePots(list.map((g) => g.id));
+  const { types } = usePlantTypes();
+  const { pots: rawPots, events: potEvents, error: potsError } = usePots(list.map((g) => g.id));
+  // Each pot with the ranges of its plant type, which may have been edited on the plants page.
+  const pots = useMemo(
+    () => Object.fromEntries(Object.entries(rawPots).map(([gw, ps]) => [gw, ps.map((p) => ({ ...p, plantRanges: rangesFor(types, p.plant) }))])),
+    [rawPots, types],
+  );
   const [win, setWin] = useState<WindowKey>("6h");
-  const [saveError, setSaveError] = useState<string | null>(null);
   const [dragId, setDragId] = useState<string | null>(null);
   const [overId, setOverId] = useState<string | null>(null);
 
@@ -48,11 +93,12 @@ export default function Dashboard({ user }: { user: User }) {
   const loc = localeOf(lang);
 
   const gh = list.find((g) => g.id === curId) ?? list[0] ?? null;
-  const ordered = (g: Greenhouse) => orderPots(pots[g.id] ?? [], g.layout);
-  const ghPots = useMemo(() => (gh ? orderPots(pots[gh.id] ?? [], gh.layout) : []), [gh, pots]);
-  const pot = ghPots.find((p) => p.id === curNode) ?? ghPots[0] ?? null;
+  const ordered = (g: Greenhouse) => orderPots(pots[g.id] ?? [], g.layout).filter((p) => !p.archived);
+  const ghPots = useMemo(() => (gh ? orderPots(pots[gh.id] ?? [], gh.layout).filter((p) => !p.archived) : []), [gh, pots]);
+  const ghArchived = useMemo(() => (gh ? (pots[gh.id] ?? []).filter((p) => p.archived).sort((a, b) => a.id.localeCompare(b.id)) : []), [gh, pots]);
+  const pot = ghPots.find((p) => p.id === selected) ?? null;
   const image = useCamera(gh?.id ?? null, pot?.id ?? null);
-  const { samples, error: histError } = useHistory(gh?.id ?? null, pot?.id ?? null, WINDOWS[win]);
+  const { samples, error: histError } = useHistory(gh?.id ?? null, pot?.id ?? null, WINDOWS[win], now);
 
   const events = useMemo(
     () => [...potEvents, ...ghEvents].sort((a, b) => b.ts.getTime() - a.ts.getTime()).slice(0, 30),
@@ -63,20 +109,21 @@ export default function Dashboard({ user }: { user: User }) {
 
   const ghName = (g: Greenhouse) => g.name ?? `${t("house")} ${g.suffix}`;
   const potName = (p: Pot) => p.name ?? `${t("pot")} ${potTag(p)}`;
-  const spName = (p: Pot) => t("sp_" + p.plant);
+  const spName = (p: Pot) => plantName(types, p.plant, lang, (id) => t("sp_" + id));
   const fmt = (m: Metric, v: number) => (m.k === "lux" ? Math.round(v).toLocaleString(loc) : v.toFixed(1));
-  const run = (p: Promise<unknown>) => void p.then(() => setSaveError(null), (e: Error) => setSaveError(e.message));
+  // A failed save is a toast in the corner: the field that failed may be off screen.
+  const run = (p: Promise<unknown>) => void p.catch((e: Error) => toast.error(t("save_error", { e: e.message })));
 
   const allPots = list.flatMap((g) => ordered(g).map((p) => ({ g, p })));
   const alerts = allPots.flatMap(({ g, p }) => {
     const who = <><b>{ghName(g)}</b> · {potName(p)}</>;
-    if (!isLive(p, now)) return [{ cls: "warn", key: g.id + p.id, body: <>{who} · {t("al_offline")}</> }];
+    if (!isLive(p, now)) return [{ status: "warn" as const, key: g.id + p.id, body: <>{who} · {t("al_offline")}</> }];
     return METRICS.flatMap((m) => {
       const v = valueOf(p, m, now), l = levelOf(p, m, now);
       if (v === null || l === null || l === "ok") return [];
       return [{
-        cls: l === "low" ? "warn" : "bad", key: g.id + p.id + m.k,
-        body: <>{who} · {t("m_" + m.k)} {t("al_" + l)} ({fmt(m, v)} {m.unit}, {t("al_range")} {range(lang, rangeOf(p.plant, p.ranges, m.k))} {m.unit})</>,
+        status: l === "low" ? ("warn" as const) : ("bad" as const), key: g.id + p.id + m.k,
+        body: <>{who} · {t("m_" + m.k)} {t("al_" + l)} ({fmt(m, v)} {m.unit}, {t("al_range")} {range(lang, rangeOf(p, m.k))} {m.unit})</>,
       }];
     });
   });
@@ -89,7 +136,7 @@ export default function Dashboard({ user }: { user: User }) {
     return {
       label: ghName(g),
       lux: lux.length ? Math.max(...lux) : null,
-      pots: ps.map((p) => ({ species: p.plant, soil: valueOf(p, METRICS[0], now), bad: badCount(p, now) })),
+      pots: ps.map((p) => ({ model: modelFor(types, p.plant), soil: valueOf(p, METRICS[0], now), bad: badCount(p, now), pos: g.positions[p.id] ?? null })),
     };
   });
   const curIdx = Math.max(0, list.findIndex((g) => g.id === gh?.id));
@@ -117,7 +164,10 @@ export default function Dashboard({ user }: { user: User }) {
     setTimeout(() => URL.revokeObjectURL(a.href), 1000);
   };
 
-  const select = (gid: string, nid: string | null) => update({ curId: gid, curNode: nid });
+  const select = (gid: string, nid: string | null) => {
+    update({ curId: gid });
+    setSelected(nid);
+  };
   const reorder = (next: string[]) => {
     if (gh && next !== order) run(saveLayout(gh.id, next));
   };
@@ -125,116 +175,243 @@ export default function Dashboard({ user }: { user: User }) {
 
   if (denied)
     return (
-      <main className="wrap" style={{ paddingTop: 80, maxWidth: 520 }}>
-        <div className="brand" style={{ marginBottom: 16 }}>🌱 SmartFlora</div>
-        <div className="card">
-          <h1 style={{ fontSize: "1.3rem" }}>{t("no_access_title")}</h1>
-          <p className="meta">{t("no_access_desc", { email: user.email })}</p>
-          <button className="btn" onClick={user.signOut}>{t("sign_out")}</button>
-        </div>
+      <main className="mx-auto max-w-[520px] px-4 pt-20">
+        <Brand className="mb-4" />
+        <Card>
+          <CardHeader><CardTitle className="text-xl">{t("no_access_title")}</CardTitle></CardHeader>
+          <CardContent className="space-y-3">
+            <p className="text-sm text-muted-foreground">{t("no_access_desc", { email: user.email })}</p>
+            <Button variant="outline" onClick={user.signOut}>{t("sign_out")}</Button>
+          </CardContent>
+        </Card>
       </main>
     );
 
-  const liveCls = (p: Pot) => (isLive(p, now) ? "ok" : "off");
-  const healthCls = (p: Pot) => (!isLive(p, now) ? "off" : badCount(p, now) === 0 ? "ok" : badCount(p, now) > 1 ? "bad" : "warn");
+  const healthOf = (p: Pot): Status => (!isLive(p, now) ? "off" : badCount(p, now) === 0 ? "ok" : badCount(p, now) > 1 ? "bad" : "warn");
+  const healthText = (p: Pot) => (!isLive(p, now) ? t("offline") : badCount(p, now) === 0 ? t("health_ok") : t("health_n", { n: badCount(p, now) }));
+  const plantOptions = [...(types.some((x) => x.id === pot?.plant) || !pot ? [] : [{ id: pot.plant, label: spName(pot) }]), ...types.map((x) => ({ id: x.id, label: plantName(types, x.id, lang, (id) => t("sp_" + id)) }))];
+
+  // Everything about the selected pot: name, plant, status, camera, readings with their ranges, and history.
+  const panel = gh && pot ? (
+    <div className="space-y-4">
+      <div className="flex items-start justify-between gap-2">
+        <div className="min-w-0">
+          <h3 className="truncate text-[1.15rem] font-bold">{potName(pot)}</h3>
+          <div className="text-sm text-muted-foreground">{spName(pot)}</div>
+        </div>
+        {wide && <Button type="button" variant="ghost" size="icon-sm" aria-label={t("dismiss")} onClick={() => setSelected(null)}><X /></Button>}
+      </div>
+      <div className="flex flex-wrap items-center gap-2">
+        <Badge variant={isLive(pot, now) ? "ok" : "off"}>{isLive(pot, now) ? t("live") : t("offline")}</Badge>
+        <Badge variant={healthOf(pot)}>{!isLive(pot, now) ? t("never") : healthText(pot)}</Badge>
+        <span className="text-sm text-muted-foreground">{t("updated")}: {pot.ts ? pot.ts.toLocaleTimeString(loc) : "—"}</span>
+      </div>
+
+      <div className="grid gap-3 sm:grid-cols-2">
+        <div className="flex flex-col gap-1.5">
+          <Label htmlFor="pot-name">{t("pot_name")}</Label>
+          <Input
+            id="pot-name" key={pot.id + (pot.name ?? "")} defaultValue={pot.name ?? ""} placeholder={`${t("pot")} ${potTag(pot)}`} maxLength={24}
+            onBlur={(e) => { if (e.target.value.trim() !== (pot.name ?? "")) run(savePotName(gh.id, pot.id, e.target.value)); }}
+            onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); }}
+          />
+        </div>
+        <div className="flex flex-col gap-1.5">
+          <Label htmlFor="pot-crop">{t("crop")}</Label>
+          <Select value={pot.plant} onValueChange={(v) => run(savePlant(gh.id, pot.id, v))}>
+            <SelectTrigger id="pot-crop" className="w-full"><SelectValue /></SelectTrigger>
+            <SelectContent>
+              {plantOptions.map((o) => <SelectItem key={o.id} value={o.id}>{o.label}</SelectItem>)}
+            </SelectContent>
+          </Select>
+        </div>
+      </div>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <Link className="text-sm text-muted-foreground hover:text-primary" href="/plants">{t("pt_manage")}</Link>
+        <Button type="button" variant="outline" size="sm" title={t("archive_hint")} onClick={() => run(saveArchived(gh.id, pot.id, true))}>{t("archive")}</Button>
+      </div>
+
+      <Card size="sm">
+        <CardHeader><CardTitle className="text-xs font-normal text-muted-foreground">{t("cam_title")}</CardTitle></CardHeader>
+        <CardContent>
+          {image ? (
+            <>
+              {/* eslint-disable-next-line @next/next/no-img-element -- a data: URL from Firestore, nothing to optimise */}
+              <img src={image.src} alt={t("cam_title")} className="block h-auto w-full rounded-lg bg-black/5" />
+              <div className="mt-2 text-sm text-muted-foreground">
+                {(() => {
+                  const sec = Math.max(0, Math.round((now - image.ts.getTime()) / 1000));
+                  return `${sec < 120 ? t("cam_age", { s: sec }) : t("cam_age_min", { m: Math.round(sec / 60) })}${sec > 300 ? " · " + t("cam_stale") : ""}`;
+                })()}
+              </div>
+            </>
+          ) : (
+            <div className="text-sm text-muted-foreground">{t("cam_none")}</div>
+          )}
+        </CardContent>
+      </Card>
+
+      <div className="grid gap-3 sm:grid-cols-2">
+        {METRICS.map((m) => {
+          const v = valueOf(pot, m, now), l = levelOf(pot, m, now), r = rangeOf(pot, m.k);
+          return (
+            <Card key={m.k} size="sm">
+              <CardContent>
+                <div className="text-xs text-muted-foreground">{t("m_" + m.k)}</div>
+                <div className="my-0.5 text-[1.75rem] leading-tight font-bold">{v === null ? "—" : fmt(m, v)}<small className="text-sm font-normal text-muted-foreground"> {m.unit}</small></div>
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                  <Badge variant={l === "ok" ? "ok" : l === null ? "off" : "warn"}>{t(l === null ? "st_none" : "st_" + l)}</Badge>
+                  <span className="text-xs text-muted-foreground">{t("optimal")} {range(lang, r)} {m.unit}</span>
+                </div>
+                <RangeEditor
+                  key={pot.id + m.k + r.join("-")} metric={m} range={r} custom={!!pot.ranges[m.k]} t={t} locale={loc}
+                  onSave={(next) => run(saveRange(gh.id, pot.id, m.k, next))}
+                />
+              </CardContent>
+            </Card>
+          );
+        })}
+      </div>
+
+      <div>
+        <h3 className="mb-2 text-[1.05rem] font-bold">{t("hist_title")}</h3>
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+          <ToggleGroup type="single" variant="outline" size="sm" value={win} onValueChange={(v) => v && setWin(v as WindowKey)} aria-label={t("hist_title")}>
+            {(Object.keys(WINDOWS) as WindowKey[]).map((k) => <ToggleGroupItem key={k} value={k}>{t("hist_" + k)}</ToggleGroupItem>)}
+          </ToggleGroup>
+          <Button variant="outline" size="sm" onClick={exportCsv} disabled={samples.length === 0}>{t("export")}</Button>
+        </div>
+        <p className="mb-3 text-sm text-muted-foreground">{t("hist_points", { n: samples.length })}</p>
+        {histError && !histError.denied && <Alert variant="destructive" className="mb-3">{t("conn_error", { e: histError.message })}</Alert>}
+        <div className="grid gap-3">
+          {METRICS.map((m) => (
+            <HistoryChart
+              key={m.k} points={series[m.k]} range={rangeOf(pot, m.k)} unit={m.unit} locale={loc}
+              fmt={(v) => fmt(m, v)} label={t("m_" + m.k)} empty={t("hist_none")}
+            />
+          ))}
+        </div>
+      </div>
+    </div>
+  ) : null;
 
   return (
     <>
-      <header className="top"><div className="bar">
-        <div className="brand">🌱 SmartFlora</div>
-        <nav className="nav" aria-label="Sections">
-          <a href="#overview">{t("nav_overview")}</a>
-          <a href="#farm3d">{t("nav_3d")}</a>
-          <a href="#detail">{t("nav_detail")}</a>
-        </nav>
-        <div className="switch" role="group" aria-label="Language">
-          {(["th", "en"] as const).map((l) => (
-            <button key={l} className="chip" aria-pressed={lang === l} onClick={() => update({ lang: l })}>{l === "th" ? "ไทย" : "EN"}</button>
-          ))}
+      <AppHeader
+        user={user}
+        links={[
+          { href: "#overview", label: t("nav_overview"), icon: LayoutDashboard },
+          { href: "#farm3d", label: t("nav_3d"), icon: Box },
+          { href: "#detail", label: t("nav_detail"), icon: Sprout },
+          { href: "/plants", label: t("nav_plants"), icon: Leaf },
+        ]}
+      />
+
+      <main className="mx-auto max-w-[1280px] px-4 pb-16">
+        <div className="pt-11 pb-5">
+          <h1 className="text-[clamp(2rem,6vw,3.2rem)] leading-[1.1] font-bold">{t("hero_title")}</h1>
+          <p className="mt-2 max-w-[60ch] text-[1.05rem] text-muted-foreground">{t("hero_desc")}</p>
         </div>
-        <div className="switch">
-          <span>{user.email}</span>
-          <button className="chip" onClick={user.signOut}>{t("sign_out")}</button>
+
+        <div className="space-y-2">
+          {error && !denied && <Alert variant="destructive">{t("conn_error", { e: error.message })}</Alert>}
+          {offline && !error && <Alert variant="warning" role="status">{t("offline_cache")}</Alert>}
         </div>
-      </div></header>
+        {greenhouses === null && !error && (
+          <div className={cn(AUTO_GRID, "mt-4")} role="status" aria-label={t("loading")}>
+            {[0, 1, 2, 3].map((i) => <Skeleton key={i} className="h-24 rounded-xl" />)}
+          </div>
+        )}
+        {greenhouses !== null && list.length === 0 && <p className="text-sm text-muted-foreground">{t("empty")}</p>}
 
-      <main className="wrap">
-        <div className="hero"><h1>{t("hero_title")}</h1><p>{t("hero_desc")}</p></div>
-
-        {error && !denied && <div className="alert bad" role="alert">{t("conn_error", { e: error.message })}</div>}
-        {saveError && <div className="alert bad" role="alert">{t("save_error", { e: saveError })}</div>}
-        {greenhouses === null && !error && <p className="meta">{t("loading")}</p>}
-        {greenhouses !== null && list.length === 0 && <p className="meta">{t("empty")}</p>}
-
-        <section id="overview">
-          <h2>{t("ov_title")}</h2>
-          <div className="grid">
-            {[
-              [t("k_houses"), list.length, ""],
-              [t("k_pots"), allPots.length, ""],
+        <Section id="overview" title={t("ov_title")}>
+          <div className={AUTO_GRID}>
+            {([
+              [t("k_houses"), list.length, "off"],
+              [t("k_pots"), allPots.length, "off"],
               [t("k_alerts"), alerts.length, alerts.length ? "warn" : "ok"],
-              [t("k_soil"), <>{avgSoil}<small> %</small></>, ""],
-            ].map(([label, v, cls], i) => (
-              <div className="card tile" key={i}><div className="label">{label}</div><div className={`val ${cls}`}>{v}</div></div>
+              [t("k_soil"), <>{avgSoil}<small className="text-sm font-normal text-muted-foreground"> %</small></>, "off"],
+            ] as [string, React.ReactNode, Status][]).map(([label, v, status], i) => (
+              <Card key={i} size="sm">
+                <CardContent>
+                  <div className="text-xs text-muted-foreground">{label}</div>
+                  <div className={cn("text-[2rem] leading-tight font-bold", status !== "off" && TEXT[status])}>{v}</div>
+                </CardContent>
+              </Card>
             ))}
           </div>
-          <div className="card" style={{ marginTop: 14 }}>
-            <b>{t("alerts_title")}</b>
-            <div className="alerts" aria-live="polite">
-              {alerts.length ? alerts.map((a) => <div key={a.key} className={`alert ${a.cls}`}>{a.body}</div>) : <div className="alert ok">{t("alerts_none")}</div>}
-            </div>
-          </div>
-        </section>
+          <Card className="mt-3.5">
+            <CardHeader><CardTitle>{t("alerts_title")}</CardTitle></CardHeader>
+            <CardContent>
+              <div className="grid max-h-72 gap-1.5 overflow-y-auto pr-1" role="list" aria-live="polite">
+                {alerts.length
+                  ? alerts.map((a) => <Alert key={a.key} role="listitem" variant={ALERT_VARIANT[a.status]}><div>{a.body}</div></Alert>)
+                  : <Alert role="listitem" variant="success">{t("alerts_none")}</Alert>}
+              </div>
+            </CardContent>
+          </Card>
+        </Section>
 
-        <section id="farm3d">
-          <h2>{t("d3_title")}</h2>
-          <Greenhouse3D
-            houses={scene} current={curIdx} currentPot={curPotIdx} caption={caption}
-            onSelect={(gi, pi) => {
-              const g = list[gi];
-              if (!g) return;
-              select(g.id, pi >= 0 ? (ordered(g)[pi]?.id ?? null) : null);
-            }}
-            text={{ morning: t("tod_morning"), golden: t("tod_golden"), dusk: t("tod_dusk"), hint: t("d3_hint") }}
-          />
-        </section>
-
-        <section id="detail">
-          <h2>{t("detail_title")}</h2>
-          <div className="row" style={{ marginBottom: 12 }}>
-            <div className="switch" role="group" aria-label={t("house")}>
-              {list.map((g) => {
-                const ps = ordered(g), live = ps.filter((p) => isLive(p, now)), bad = ps.reduce((n, p) => n + badCount(p, now), 0);
-                return (
-                  <button key={g.id} className="chip" aria-pressed={g.id === gh?.id} onClick={() => select(g.id, null)}>
-                    <span className={`hd ${live.length === 0 ? "off" : bad === 0 ? "" : bad > 1 ? "bad" : "warn"}`} />{ghName(g)} · {ps.length} {t("pot")}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
+        <Section id="farm3d" title={t("d3_title")}>
+        <ToggleGroup type="single" variant="outline" className="mb-3 flex-wrap" value={gh?.id ?? ""} onValueChange={(v) => v && select(v, null)} aria-label={t("house")}>
+          {list.map((g) => {
+            const ps = ordered(g), live = ps.filter((p) => isLive(p, now)), bad = ps.reduce((n, p) => n + badCount(p, now), 0);
+            const status: Status = live.length === 0 ? "off" : bad === 0 ? "ok" : bad > 1 ? "bad" : "warn";
+            return (
+              <ToggleGroupItem key={g.id} value={g.id}>
+                <span aria-hidden="true" className={cn("size-2 rounded-full", DOT[status])} />{ghName(g)} · {ps.length} {t("pot")}
+              </ToggleGroupItem>
+            );
+          })}
+        </ToggleGroup>
 
           {gh && (
-            <>
-              <div className="row" style={{ marginBottom: 14 }}>
-                <label>
-                  <span>{t("gh_name")} </span>
-                  <input
-                    key={gh.id + (gh.name ?? "")} defaultValue={gh.name ?? ""} placeholder={`${t("house")} ${gh.suffix}`} maxLength={24}
-                    onBlur={(e) => { if (e.target.value.trim() !== (gh.name ?? "")) run(saveGatewayName(gh.id, e.target.value)); }}
-                    onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); }}
-                  />
-                </label>
-              </div>
+          <div className="mb-3.5 flex max-w-xs flex-col gap-1.5">
+            <Label htmlFor="gh-name">{t("gh_name")}</Label>
+            <Input
+              id="gh-name" key={gh.id + (gh.name ?? "")} defaultValue={gh.name ?? ""} placeholder={`${t("house")} ${gh.suffix}`} maxLength={24}
+              onBlur={(e) => { if (e.target.value.trim() !== (gh.name ?? "")) run(saveGatewayName(gh.id, e.target.value)); }}
+              onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); }}
+            />
+          </div>
+          )}
 
-              <h3 style={{ fontSize: "1.05rem", marginBottom: 4 }}>{t("pots_title")}</h3>
-              <p className="meta" style={{ marginTop: 0 }}>{t("pots_hint")}</p>
-              {ghPots.length === 0 && <p className="meta">{t("no_pots")}</p>}
-              <div className="pots">
+          <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_400px]">
+            <div className="min-w-0 space-y-6">
+              <div>
+                <Greenhouse3D
+                  houses={scene} current={curIdx} currentPot={curPotIdx} caption={caption}
+                  onSelect={(gi, pi) => {
+                    const g = list[gi];
+                    if (!g) return;
+                    select(g.id, pi >= 0 ? (ordered(g)[pi]?.id ?? null) : null);
+                  }}
+                  onMove={(gi, positions) => {
+                    const g = list[gi];
+                    if (!g) return;
+                    // every pot keeps the place it has now, so moving one never makes another jump
+                    run(savePositions(g.id, Object.fromEntries(ordered(g).slice(0, MAX_SCENE_POTS).map((p, i) => [p.id, positions[i]]))));
+                  }}
+                  onReset={(gi) => { const g = list[gi]; if (g) run(savePositions(g.id, null)); }}
+                  text={{ morning: t("tod_morning"), golden: t("tod_golden"), dusk: t("tod_dusk"), hint: t("d3_hint"), edit: t("l3_edit"), done: t("l3_done"), reset: t("l3_reset"), editHint: t("l3_edit_hint") }}
+                />
+                {list.some((g) => ordered(g).length > MAX_SCENE_POTS) && <p className="mt-2 text-sm text-muted-foreground">{t("d3_limit", { n: MAX_SCENE_POTS })}</p>}
+              </div>
+              {gh && (
+                <div id="detail">
+              <h3 className="mb-1 text-[1.05rem] font-bold">{t("pots_title")}</h3>
+              <p className="mb-3 text-sm text-muted-foreground">{t("pots_hint")}</p>
+              {ghPots.length === 0 && <p className="text-sm text-muted-foreground">{t("no_pots")}</p>}
+              <div className="grid gap-3.5 grid-cols-[repeat(auto-fill,minmax(180px,1fr))]">
                 {ghPots.map((p, i) => (
-                  <div
-                    key={p.id}
-                    className={`card potcard${p.id === pot?.id ? " sel" : ""}${dragId === p.id ? " dragging" : ""}${overId === p.id && dragId !== p.id ? " over" : ""}`}
+                  <Card
+                    key={p.id} size="sm"
+                    className={cn(
+                      "relative cursor-pointer motion-safe:transition-transform motion-safe:hover:-translate-y-0.5",
+                      p.id === pot?.id && "border-primary ring-2 ring-primary",
+                      dragId === p.id && "opacity-45",
+                      overId === p.id && dragId !== p.id && "outline-2 outline-offset-2 outline-warning outline-dashed",
+                    )}
                     draggable
                     onDragStart={(e) => { setDragId(p.id); e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", p.id); }}
                     onDragOver={(e) => { if (dragId) { e.preventDefault(); setOverId(p.id); } }}
@@ -242,131 +419,94 @@ export default function Dashboard({ user }: { user: User }) {
                     onDrop={(e) => { e.preventDefault(); if (dragId) reorder(moveBefore(order, dragId, p.id)); setDragId(null); setOverId(null); }}
                     onDragEnd={() => { setDragId(null); setOverId(null); }}
                   >
-                    <button type="button" className="potbtn" aria-pressed={p.id === pot?.id} onClick={() => select(gh.id, p.id)}>
-                      <div className="name">{potName(p)}</div>
-                      <div className="meta">{spName(p)}</div>
-                      <div style={{ marginTop: 6 }}>
-                        <span className={`status ${healthCls(p)}`}>
-                          {!isLive(p, now) ? t("offline") : badCount(p, now) === 0 ? t("health_ok") : t("health_n", { n: badCount(p, now) })}
-                        </span>{" "}
-                        <span className="meta">{t("m_soil")} {valueOf(p, METRICS[0], now) === null ? "—" : `${fmt(METRICS[0], valueOf(p, METRICS[0], now)!)} %`}</span>
+                    <CardContent className="space-y-2">
+                      <Button
+                        type="button" variant="ghost" aria-pressed={p.id === pot?.id} onClick={() => select(gh.id, p.id)}
+                        className="block h-auto w-full rounded-none p-0 text-left font-normal whitespace-normal hover:bg-transparent"
+                      >
+                        <div className="font-semibold">{potName(p)}</div>
+                        <div className="text-sm text-muted-foreground">{spName(p)}</div>
+                        <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1">
+                          <Badge variant={healthOf(p)}>{healthText(p)}</Badge>
+                          <span className="text-sm text-muted-foreground">{t("m_soil")} {valueOf(p, METRICS[0], now) === null ? "—" : `${fmt(METRICS[0], valueOf(p, METRICS[0], now)!)} %`}</span>
+                        </div>
+                      </Button>
+                      <div className="flex items-center gap-1">
+                        <Tooltip>
+                          <TooltipTrigger asChild>
+                            <span role="img" aria-label={t("drag")} className="cursor-grab text-muted-foreground"><GripVertical className="size-4" /></span>
+                          </TooltipTrigger>
+                          <TooltipContent>{t("drag")}</TooltipContent>
+                        </Tooltip>
+                        <Button type="button" variant="outline" size="icon-xs" aria-label={t("move_left")} disabled={i === 0} onClick={() => reorder(moveBy(order, p.id, -1))}><ChevronLeft /></Button>
+                        <Button type="button" variant="outline" size="icon-xs" aria-label={t("move_right")} disabled={i === ghPots.length - 1} onClick={() => reorder(moveBy(order, p.id, 1))}><ChevronRight /></Button>
                       </div>
-                    </button>
-                    <div className="tools">
-                      <span className="grip" title={t("drag")} aria-hidden="true">⠿</span>
-                      <button type="button" aria-label={t("move_left")} disabled={i === 0} onClick={() => reorder(moveBy(order, p.id, -1))}>◀</button>
-                      <button type="button" aria-label={t("move_right")} disabled={i === ghPots.length - 1} onClick={() => reorder(moveBy(order, p.id, 1))}>▶</button>
-                    </div>
+                    </CardContent>
+                  </Card>
+                ))}
+              </div>
+              {ghArchived.length > 0 && (
+                <Collapsible className="mt-3.5 group/archived">
+                  <CollapsibleTrigger asChild>
+                    <Button variant="ghost" size="sm" className="text-muted-foreground">
+                      <ChevronDown className="transition-transform group-data-[state=closed]/archived:-rotate-90" />
+                      {t("archived_title", { n: ghArchived.length })}
+                    </Button>
+                  </CollapsibleTrigger>
+                  <CollapsibleContent className="mt-1 space-y-1.5">
+                    {ghArchived.map((p) => (
+                      <div key={p.id} className="flex flex-wrap items-center justify-between gap-2.5 text-sm">
+                        <span>{potName(p)} · {spName(p)}</span>
+                        <Button type="button" variant="outline" size="sm" onClick={() => run(saveArchived(gh.id, p.id, false))}>{t("unarchive")}</Button>
+                      </div>
+                    ))}
+                  </CollapsibleContent>
+                </Collapsible>
+              )}
+                </div>
+              )}
+            </div>
+            {wide && (
+              <aside aria-label={t("detail_title")} className="sticky top-[76px] max-h-[calc(100vh-92px)] overflow-y-auto rounded-xl">
+                <Card>
+                  <CardContent>
+                    {panel ?? <p className="text-sm text-muted-foreground">{t("panel_empty")}</p>}
+                  </CardContent>
+                </Card>
+              </aside>
+            )}
+          </div>
+          {!wide && (
+            <Sheet open={panel !== null} onOpenChange={(o) => !o && setSelected(null)}>
+              <SheetContent side="right" onOpenAutoFocus={(e) => e.preventDefault()} className="gap-0 overflow-y-auto p-4 data-[side=right]:w-full data-[side=right]:sm:max-w-md">
+                <SheetTitle className="sr-only">{pot ? potName(pot) : t("detail_title")}</SheetTitle>
+                {panel}
+              </SheetContent>
+            </Sheet>
+          )}
+        </Section>
+
+        <Section title={t("log_title")}>
+          <Card>
+            <CardContent>
+              <ScrollArea className="h-36 font-mono text-xs text-muted-foreground">
+                {events.map((e, i) => (
+                  <div key={i}>
+                    {e.ts.toLocaleTimeString(loc)}{" "}
+                    {e.kind === "connected"
+                      ? t("l_online", { n: e.n })
+                      : (() => {
+                          const g = list.find((x) => x.id === e.gateway), p = (pots[e.gateway] ?? []).find((x) => x.id === e.node);
+                          return t("l_node", { h: g ? ghName(g) : e.gateway, p: p ? potName(p) : e.node.slice(-4), s: t(e.state === "online" ? "live" : "offline") });
+                        })()}
                   </div>
                 ))}
-              </div>
-            </>
-          )}
-
-          {gh && pot && (
-            <div style={{ marginTop: 28 }}>
-              <h3 style={{ fontSize: "1.05rem", marginBottom: 8 }}>{potName(pot)} · {spName(pot)}</h3>
-              <div className="row" style={{ marginBottom: 14 }}>
-                <label>
-                  <span>{t("pot_name")} </span>
-                  <input
-                    key={pot.id + (pot.name ?? "")} defaultValue={pot.name ?? ""} placeholder={`${t("pot")} ${potTag(pot)}`} maxLength={24}
-                    onBlur={(e) => { if (e.target.value.trim() !== (pot.name ?? "")) run(savePotName(gh.id, pot.id, e.target.value)); }}
-                    onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); }}
-                  />
-                </label>
-                <label>
-                  <span>{t("crop")} </span>
-                  <select value={pot.plant} onChange={(e) => run(savePlant(gh.id, pot.id, toSpecies(e.target.value)))}>
-                    {SPECIES_LIST.map((s) => <option key={s} value={s}>{t("sp_" + s)}</option>)}
-                  </select>
-                </label>
-                <span className={`status ${liveCls(pot)}`}>{isLive(pot, now) ? t("live") : t("offline")}</span>
-                <span className={`status ${healthCls(pot)}`}>
-                  {!isLive(pot, now) ? t("never") : badCount(pot, now) === 0 ? t("health_ok") : t("health_n", { n: badCount(pot, now) })}
-                </span>
-                <span className="meta">{t("updated")}: {pot.ts ? pot.ts.toLocaleTimeString(loc) : "—"}</span>
-              </div>
-
-              <div className="card shot">
-                <div className="label">{t("cam_title")}</div>
-                {image ? (
-                  <>
-                    {/* eslint-disable-next-line @next/next/no-img-element -- a data: URL from Firestore, nothing to optimise */}
-                    <img src={image.src} alt={t("cam_title")} />
-                    <div className="meta">
-                      {(() => {
-                        const s = Math.max(0, Math.round((now - image.ts.getTime()) / 1000));
-                        return `${s < 120 ? t("cam_age", { s }) : t("cam_age_min", { m: Math.round(s / 60) })}${s > 300 ? " · " + t("cam_stale") : ""}`;
-                      })()}
-                    </div>
-                  </>
-                ) : (
-                  <div className="meta">{t("cam_none")}</div>
-                )}
-              </div>
-
-              <div className="grid">
-                {METRICS.map((m) => {
-                  const v = valueOf(pot, m, now), l = levelOf(pot, m, now), r = rangeOf(pot.plant, pot.ranges, m.k);
-                  return (
-                    <div className="card tile" key={m.k}>
-                      <div className="label">{t("m_" + m.k)}</div>
-                      <div className="val">{v === null ? "—" : fmt(m, v)}<small> {m.unit}</small></div>
-                      <div className={`status ${l === "ok" ? "ok" : l === null ? "off" : "warn"}`}>{t(l === null ? "st_none" : "st_" + l)}</div>{" "}
-                      <span className="meta">{t("optimal")} {range(lang, r)} {m.unit}</span>
-                      <RangeEditor
-                        key={pot.id + m.k + r.join("-")} metric={m} range={r} custom={!!pot.ranges[m.k]} t={t} locale={loc}
-                        onSave={(next) => run(saveRange(gh.id, pot.id, m.k, next))}
-                      />
-                    </div>
-                  );
-                })}
-              </div>
-
-              <h3 style={{ fontSize: "1.05rem", margin: "24px 0 8px" }}>{t("hist_title")}</h3>
-              <div className="row" style={{ marginBottom: 12 }}>
-                <div className="switch" role="group" aria-label={t("hist_title")}>
-                  {(Object.keys(WINDOWS) as WindowKey[]).map((k) => (
-                    <button key={k} className="chip" aria-pressed={win === k} onClick={() => setWin(k)}>{t("hist_" + k)}</button>
-                  ))}
-                </div>
-                <span className="meta">{t("hist_points", { n: samples.length })}</span>
-                <button className="btn" onClick={exportCsv} disabled={samples.length === 0}>{t("export")}</button>
-              </div>
-              {histError && !histError.denied && <div className="alert bad" role="alert">{t("conn_error", { e: histError.message })}</div>}
-              <div className="grid" style={{ gridTemplateColumns: "repeat(auto-fit,minmax(300px,1fr))" }}>
-                {METRICS.map((m) => (
-                  <HistoryChart
-                    key={m.k} points={series[m.k]} range={rangeOf(pot.plant, pot.ranges, m.k)} unit={m.unit} locale={loc}
-                    fmt={(v) => fmt(m, v)} label={t("m_" + m.k)} empty={t("hist_none")}
-                  />
-                ))}
-              </div>
-            </div>
-          )}
-        </section>
-
-        <section>
-          <h2>{t("log_title")}</h2>
-          <div className="card">
-            <div className="log">
-              {events.map((e, i) => (
-                <div key={i}>
-                  {e.ts.toLocaleTimeString(loc)}{" "}
-                  {e.kind === "connected"
-                    ? t("l_online", { n: e.n })
-                    : (() => {
-                        const g = list.find((x) => x.id === e.gateway), p = (pots[e.gateway] ?? []).find((x) => x.id === e.node);
-                        return t("l_node", { h: g ? ghName(g) : e.gateway, p: p ? potName(p) : e.node.slice(-4), s: t(e.state === "online" ? "live" : "offline") });
-                      })()}
-                </div>
-              ))}
-            </div>
-          </div>
-        </section>
+              </ScrollArea>
+            </CardContent>
+          </Card>
+        </Section>
       </main>
-      <footer className="foot">{t("foot")}</footer>
+      <footer className="px-4 pt-6 pb-10 text-center text-xs text-muted-foreground">{t("foot")}</footer>
     </>
   );
 }
