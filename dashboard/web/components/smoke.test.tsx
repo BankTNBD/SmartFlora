@@ -5,8 +5,8 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 
 vi.mock("next/dynamic", () => ({ default: () => () => null }));
 vi.mock("@/lib/firebase", () => ({ db: null, auth: null, configured: true }));
-vi.mock("@/lib/actions", () => ({ saveGatewayName: vi.fn(), saveLayout: vi.fn(), savePlant: vi.fn(), saveArchived: vi.fn(), savePlantType: vi.fn(), deletePlantType: vi.fn(), savePotName: vi.fn(), saveRange: vi.fn() }));
-const ts = new Date();
+vi.mock("@/lib/actions", () => ({ saveGatewayName: vi.fn(), saveLayout: vi.fn(), savePlant: vi.fn(), saveArchived: vi.fn(), saveMode: vi.fn(), sendCommand: vi.fn(), newCommandId: vi.fn(), savePlantType: vi.fn(), deletePlantType: vi.fn(), savePotName: vi.fn(), saveRange: vi.fn() }));
+const { ts } = vi.hoisted(() => ({ ts: new Date() }));
 const mint = {
   id: "mint1", name: { th: "สะระแหน่", en: "" }, ranges: { soil: [40, 60], temp: [10, 35], hum: [50, 80], lux: [5000, 20000] },
   model: { shape: "herb", leaf: "#2e7d32", fruit: "#2e7d32" },
@@ -15,7 +15,8 @@ vi.mock("@/lib/farm", async () => {
   const { buildCatalog } = await import("@/lib/plants");
   return {
   usePlantTypes: () => ({ types: buildCatalog([mint] as never), error: null }),
-  useGreenhouses: () => ({ greenhouses: [{ id: "gw-e45f011b7cc8", suffix: "7CC8", name: "Test house", layout: ["node-b"], positions: {} }], events: [{ ts: new Date(), kind: "connected", n: 1 }], error: null, offline: false }),
+  useGreenhouses: () => ({ greenhouses: [{ id: "gw-e45f011b7cc8", suffix: "7CC8", name: "Test house", layout: ["node-b"], positions: {}, desiredMode: "manual",
+    tank: { ts, level: 12, distance: 36.2, tds: 415, faults: [] }, control: { ts, mode: "manual", pump: false, fan: true, pumpReason: "low_water" } }], events: [{ ts: new Date(), kind: "connected", n: 1 }], error: null, offline: false }),
   usePots: () => ({
     pots: { "gw-e45f011b7cc8": [
       { id: "node-a", name: null, plant: "Basil", ranges: { soil: [30, 40] }, archived: false, ts, readings: { soil_moisture_pct: 60, air_temp_c: 25 }, state: "online" },
@@ -24,6 +25,8 @@ vi.mock("@/lib/farm", async () => {
     ] },
     events: [], error: null,
   }),
+  useCommands: () => [],
+  useTankHistory: () => ({ samples: [], error: null }),
   useCamera: () => ({ src: "data:image/jpeg;base64,/9j/2Q==", ts }),
   useHistory: () => ({ samples: [{ ts: new Date(Date.now() - 60000), readings: { soil_moisture_pct: 58 } }, { ts, readings: { soil_moisture_pct: 60 } }], error: null }),
   };
@@ -57,6 +60,12 @@ describe("Dashboard smoke render", () => {
     expect(html).toContain("คลิกกระถางในฉาก 3 มิติ");
     expect(html).not.toContain("ประวัติเซนเซอร์");
     expect(html).not.toContain("ภาพกระถาง");
+  });
+
+  it("shows the water tank, TDS and the pump and fan, with a low-water warning", () => {
+    const html = render(<Dashboard user={{ email: "a@b.c", signOut: () => {} }} />);
+    for (const text of ["ถังน้ำและอุปกรณ์", "ระดับน้ำในถัง", "ค่า TDS", "415", "ปั๊มน้ำ", "พัดลมระบายอากาศ", "น้ำเหลือน้อย", "ปั๊มถูกปิดเพราะน้ำในถังต่ำ"]) expect(html).toContain(text);
+    expect(html.match(/role="switch"/g)).toHaveLength(2);
   });
 
   it("links to the plant types page", () => {

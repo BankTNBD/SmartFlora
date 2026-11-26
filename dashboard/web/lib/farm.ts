@@ -6,14 +6,18 @@ import { METRICS, validRange, type MetricKey, type Ranges } from "./model";
 import { toPos, type Pos } from "./layout";
 import { buildCatalog, DEFAULT_SPECIES, defaultRanges, toPlantTypeDoc, type PlantTypeDoc } from "./plants";
 import type { Pot, Readings } from "./pots";
+import { isMode, toCommand, toControl, toTank, type Command, type Control, type Mode, type Tank } from "./station";
 
-/** A greenhouse = one gateway. `name` and `layout` are the dashboard's; the gateway only creates the document. */
+/** A greenhouse = one gateway. `name`, `layout`, `positions` and `desiredMode` are the dashboard's; `tank` and `control` the gateway's. */
 export interface Greenhouse {
   id: string; // gateway_id, "gw-" + MAC
   suffix: string; // last 4 hex digits, for the default name
   name: string | null;
   layout: string[]; // node ids in display order
   positions: Record<string, Pos>; // where a pot stands on the 3D floor, by node id; pots without one use the automatic grid
+  desiredMode: Mode | null; // control_config.mode: what the user asked the gateway to do
+  tank: Tank | null;
+  control: Control | null;
 }
 
 export type FarmEvent =
@@ -51,6 +55,9 @@ function toGreenhouse(id: string, d: DocumentData): Greenhouse {
     name: typeof d.name === "string" && d.name ? d.name.slice(0, 24) : null,
     layout: Array.isArray(d.layout) ? d.layout.filter((x: unknown): x is string => typeof x === "string") : [],
     positions: toPositions(d.positions),
+    desiredMode: isMode(d.control_config?.mode) ? d.control_config.mode : null,
+    tank: toTank(d.tank),
+    control: toControl(d.control),
   };
 }
 
@@ -152,24 +159,19 @@ export function usePots(gatewayIds: string[]) {
 const HISTORY_LIMIT = 3000;
 
 /**
- * One pot's samples in the last `windowMs`, oldest first. `now` slides the window while the page stays open (the query
- * itself is fixed when subscribed, so it only ever receives new samples). If the query hits its limit, the newest
- * samples are the ones kept.
+ * The samples of one history collection in the last `windowMs`, oldest first. `now` slides the window while the page
+ * stays open (the query itself is fixed when subscribed, so it only ever receives new samples). If the query hits its
+ * limit, the newest samples are the ones kept. `path` is the collection's path, or null to read nothing.
  */
-export function useHistory(gatewayId: string | null, nodeId: string | null, windowMs: number, now: number) {
-  const key = gatewayId && nodeId ? `${gatewayId}/${nodeId}/${windowMs}` : null;
+function useSamples(path: string | null, windowMs: number, now: number) {
+  const key = path ? `${path}/${windowMs}` : null;
   // Tagged with the key it was read for, so the previous pot's samples never show under the new one.
   const [state, setState] = useState<{ key: string; samples: Sample[]; error: FarmError | null }>({ key: "", samples: [], error: null });
 
   useEffect(() => {
-    if (!gatewayId || !nodeId || !key) return;
+    if (!path || !key) return;
     const since = Timestamp.fromMillis(Date.now() - windowMs);
-    const q = query(
-      collection(db, "gateways", gatewayId, "nodes", nodeId, "readings"),
-      where("ts", ">=", since),
-      orderBy("ts", "desc"),
-      limit(HISTORY_LIMIT),
-    );
+    const q = query(collection(db, path), where("ts", ">=", since), orderBy("ts", "desc"), limit(HISTORY_LIMIT));
     return onSnapshot(
       q,
       (snap) => {
@@ -181,7 +183,7 @@ export function useHistory(gatewayId: string | null, nodeId: string | null, wind
       },
       (e) => setState({ key, samples: [], error: toError(e) }),
     );
-  }, [key, gatewayId, nodeId, windowMs]);
+  }, [key, path, windowMs]);
 
   const current = state.key === key ? state : null;
   const samples = useMemo(() => {
@@ -193,6 +195,29 @@ export function useHistory(gatewayId: string | null, nodeId: string | null, wind
   }, [current, now, windowMs]);
 
   return { samples, error: current?.error ?? null };
+}
+
+/** One pot's sensor history. */
+export const useHistory = (gatewayId: string | null, nodeId: string | null, windowMs: number, now: number) =>
+  useSamples(gatewayId && nodeId ? `gateways/${gatewayId}/nodes/${nodeId}/readings` : null, windowMs, now);
+
+/** The water tank's history. */
+export const useTankHistory = (gatewayId: string | null, windowMs: number, now: number) =>
+  useSamples(gatewayId ? `gateways/${gatewayId}/tank_readings` : null, windowMs, now);
+
+/** The newest switch commands of a greenhouse, with the gateway's answers as they arrive. */
+export function useCommands(gatewayId: string) {
+  const [commands, setCommands] = useState<Command[]>([]);
+  useEffect(
+    () =>
+      onSnapshot(
+        query(collection(db, "gateways", gatewayId, "commands"), orderBy("ts", "desc"), limit(10)),
+        (snap) => setCommands(snap.docs.flatMap((d) => toCommand(d.id, d.data({ serverTimestamps: "estimate" })) ?? [])),
+        () => setCommands([]), // denied is reported by the other reads
+      ),
+    [gatewayId],
+  );
+  return commands;
 }
 
 /** A pot's newest picture, from its own ESP32-CAM. */

@@ -38,6 +38,15 @@ const th = {
   pt_denied: "อ่านหรือบันทึกชนิดพืชไม่ได้: {e} (ถ้าเพิ่งอัปเดตระบบ ตรวจว่า deploy firestore.rules ล่าสุดแล้ว) ตอนนี้ใช้ค่าเริ่มต้นของระบบไปก่อน",
   panel_empty: "คลิกกระถางในฉาก 3 มิติหรือในรายการ เพื่อดูรายละเอียดตรงนี้",
   l3_edit: "จัดวางกระถาง", l3_done: "เสร็จสิ้น", l3_reset: "จัดอัตโนมัติ", l3_edit_hint: "ลากกระถางเพื่อย้าย · ปล่อยเพื่อบันทึก",
+  st_title: "ถังน้ำและอุปกรณ์", st_none_yet: "ยังไม่มีข้อมูลจากถังน้ำและอุปกรณ์ของโรงเรือนนี้ (เปิดส่วน [hardware] ใน gateway.toml)",
+  st_water: "ระดับน้ำในถัง", st_distance: "ระยะจากเซนเซอร์ถึงผิวน้ำ {d} ซม.", st_low_water: "น้ำเหลือน้อย", st_tds: "ค่า TDS (สารละลายในน้ำ)", st_ok_water: "ปกติ",
+  st_control: "ควบคุมอุปกรณ์", st_mode: "โหมด", mode_auto: "อัตโนมัติ", mode_manual: "ด้วยตนเอง", st_mode_wait: "รอ gateway เปลี่ยนโหมด",
+  st_auto_hint: "โหมดอัตโนมัติ: gateway เปิดปิดเองจากค่าเฉลี่ยของกระถาง", st_offline_hint: "gateway ออฟไลน์ สั่งงานไม่ได้",
+  act_pump: "ปั๊มน้ำ", act_fan: "พัดลมระบายอากาศ", st_on: "เปิด", st_off: "ปิด", st_sending: "กำลังส่งคำสั่ง…",
+  why_low_water: "ปั๊มถูกปิดเพราะน้ำในถังต่ำหรืออ่านระดับไม่ได้", why_max_runtime: "ปั๊มถูกปิดเพราะทำงานครบเวลาสูงสุดแล้ว",
+  err_not_manual_mode: "สั่งงานไม่ได้ เพราะ gateway อยู่ในโหมดอัตโนมัติ", err_expired: "คำสั่งไปถึง gateway ช้าเกินไป จึงถูกยกเลิก", err_low_water: "เปิดปั๊มไม่ได้ เพราะน้ำในถังต่ำหรืออ่านระดับไม่ได้", err_actuator_fault: "สั่งรีเลย์ไม่สำเร็จ ตรวจสอบอุปกรณ์", err_timeout: "gateway ไม่ตอบกลับคำสั่ง ({a})",
+  sensor_ultrasonic: "เซนเซอร์ระดับน้ำ", sensor_tds: "เซนเซอร์ TDS", code_no_response: "ไม่ตอบสนอง", code_out_of_range: "ค่าอยู่นอกช่วง", code_disconnected: "ไม่ได้เชื่อมต่อ",
+  st_history: "ประวัติถังน้ำ",
   no_access_title: "บัญชีนี้ไม่ได้รับอนุญาต", no_access_desc: "บัญชี {email} ไม่อยู่ในรายชื่อผู้ใช้ที่อนุญาต โปรดติดต่อผู้ดูแลระบบเพื่อขอสิทธิ์ หรือออกจากระบบแล้วใช้บัญชีอื่น",
 };
 const en: typeof th = {
@@ -79,6 +88,15 @@ const en: typeof th = {
   pt_denied: "Cannot read or save plant types: {e} (after an update, check that the latest firestore.rules is deployed). Built-in defaults are used for now.",
   panel_empty: "Click a pot in the 3D scene or in the list to see its details here.",
   l3_edit: "Arrange pots", l3_done: "Done", l3_reset: "Auto layout", l3_edit_hint: "Drag a pot to move it · release to save",
+  st_title: "Water tank and devices", st_none_yet: "No data from this greenhouse's tank and devices yet (enable [hardware] in gateway.toml)",
+  st_water: "Water level", st_distance: "{d} cm from the sensor to the water", st_low_water: "Water is low", st_tds: "TDS (dissolved solids)", st_ok_water: "OK",
+  st_control: "Device control", st_mode: "Mode", mode_auto: "Auto", mode_manual: "Manual", st_mode_wait: "Waiting for the gateway to change mode",
+  st_auto_hint: "Auto mode: the gateway switches them from the pots' average readings", st_offline_hint: "The gateway is offline, so nothing can be switched",
+  act_pump: "Water pump", act_fan: "Ventilation fan", st_on: "On", st_off: "Off", st_sending: "Sending…",
+  why_low_water: "The pump is off because the tank is low or its level cannot be read", why_max_runtime: "The pump was switched off at its longest allowed run",
+  err_not_manual_mode: "Not switched: the gateway is in auto mode", err_expired: "The command reached the gateway too late and was dropped", err_low_water: "The pump was not started: the tank is low or its level cannot be read", err_actuator_fault: "The relay could not be switched. Check the device", err_timeout: "The gateway did not answer the command ({a})",
+  sensor_ultrasonic: "Level sensor", sensor_tds: "TDS sensor", code_no_response: "no response", code_out_of_range: "out of range", code_disconnected: "not connected",
+  st_history: "Tank history",
   no_access_title: "This account is not allowed", no_access_desc: "{email} is not on the list of allowed users. Ask an administrator for access, or sign out and use another account.",
 };
 

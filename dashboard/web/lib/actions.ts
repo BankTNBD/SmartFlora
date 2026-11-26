@@ -1,9 +1,11 @@
 "use client";
-// Writes the dashboard owns (see cloud/firestore.rules): greenhouse name, pot order and floor positions, pot name, plant, ranges and archived.
-import { addDoc, collection, deleteDoc, deleteField, doc, setDoc, updateDoc } from "firebase/firestore";
+// Writes the dashboard owns (see cloud/firestore.rules): greenhouse name, pot order and floor positions, auto/manual mode,
+// switch commands, pot name, plant, ranges and archived, and the plant types.
+import { addDoc, collection, deleteDoc, deleteField, doc, serverTimestamp, setDoc, updateDoc } from "firebase/firestore";
 import { db } from "./firebase";
 import { METRICS, type FullRanges, type MetricKey, type Range } from "./model";
 import { MAX_NAME, type Name, type PlantModel } from "./plants";
+import { COMMAND_TTL_S, type Actuator, type Mode } from "./station";
 
 const gateway = (gw: string) => doc(db, "gateways", gw);
 const node = (gw: string, id: string) => doc(db, "gateways", gw, "nodes", id);
@@ -47,3 +49,15 @@ export async function savePlantType(id: string | null, t: PlantTypeInput): Promi
 
 /** Deletes a custom plant type, or the saved changes of a built-in one (which then goes back to its defaults). */
 export const deletePlantType = (id: string) => deleteDoc(doc(db, "plant_types", id));
+
+/** Ask the gateway to run the pump and fan itself (auto) or by hand (manual). */
+export const saveMode = (gw: string, mode: Mode) => updateDoc(gateway(gw), { control_config: { mode } });
+
+// A uuid for a command's document id. crypto.randomUUID needs a secure context (https or localhost); this also works
+// when the dashboard is opened by IP address.
+export const newCommandId = () =>
+  "10000000-1000-4000-8000-100000000000".replace(/[018]/g, (c) => (Number(c) ^ (crypto.getRandomValues(new Uint8Array(1))[0] & (15 >> (Number(c) / 4)))).toString(16));
+
+/** Switch the pump or fan (manual mode). `id` is a new command id; the gateway writes its answer on that document. */
+export const sendCommand = (gw: string, id: string, actuator: Actuator, on: boolean) =>
+  setDoc(doc(db, "gateways", gw, "commands", id), { actuator, state: on ? "on" : "off", ts: serverTimestamp(), ttl_s: COMMAND_TTL_S });

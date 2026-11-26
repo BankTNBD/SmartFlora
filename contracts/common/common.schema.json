@@ -38,6 +38,26 @@
         "code": { "enum": ["no_response", "crc_error", "out_of_range", "disconnected"] }
       }
     },
-    "faults": { "type": "array", "items": { "$ref": "#/$defs/fault" }, "uniqueItems": true }
+    "faults": { "type": "array", "items": { "$ref": "#/$defs/fault" }, "uniqueItems": true },
+    "tankReadings": {
+      "description": "One sample from the sensors wired to the gateway itself. Like readings: a missing key means the sensor is not installed, null means it failed (listed in faults). water_level_pct is derived from water_distance_cm (ultrasonic, sensor to water surface) and the tank dimensions in the gateway config; water_tds_ppm comes from the TDS probe through an ADS1115.",
+      "type": "object",
+      "minProperties": 1,
+      "additionalProperties": false,
+      "properties": {
+        "water_level_pct": { "type": ["number", "null"], "minimum": 0, "maximum": 100 },
+        "water_distance_cm": { "type": ["number", "null"], "minimum": 0, "maximum": 600 },
+        "water_tds_ppm": { "type": ["number", "null"], "minimum": 0, "maximum": 5000 }
+      }
+    },
+    "tankFault": {
+      "type": "object",
+      "required": ["sensor", "code"],
+      "additionalProperties": false,
+      "properties": {
+        "sensor": { "enum": ["ultrasonic", "tds"] },
+        "code": { "enum": ["no_response", "out_of_range", "disconnected"] }
+      }
+    }
   }
 }

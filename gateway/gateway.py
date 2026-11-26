@@ -1,11 +1,14 @@
 """SmartFlora gateway service.
 
 MQTT (node -> gateway, contracts/node-gateway) -> validate -> de-duplicate -> persistent outbox -> Firestore.
+With a [hardware] section in the config it also runs the greenhouse station (station.py): the tank sensors and the pump
+and fan relays wired to the Pi, controlled from the dashboard.
 The outbox holds uplink frames in the contracts/gateway-cloud/uplink-frame shape. A frame leaves it only after
 Firestore accepted the write, and each frame's id is its Firestore document id, so retries are idempotent.
 """
 import json
 import logging
+import os
 import re
 import signal
 import sqlite3
@@ -110,6 +113,17 @@ class Outbox:
         with self.lock, self.db:
             self.db.execute("CREATE TABLE IF NOT EXISTS outbox (n INTEGER PRIMARY KEY AUTOINCREMENT, frame TEXT NOT NULL)")
             self.db.execute("CREATE TABLE IF NOT EXISTS seen (node_id TEXT PRIMARY KEY, boot INTEGER, seq INTEGER)")
+            self.db.execute("CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
+
+    def save(self, key, value):
+        """Keep a setting (any JSON value) across restarts."""
+        with self.lock, self.db:
+            self.db.execute("INSERT OR REPLACE INTO settings VALUES (?, ?)", (key, json.dumps(value)))
+
+    def load(self, key):
+        with self.lock:
+            row = self.db.execute("SELECT value FROM settings WHERE key = ?", (key,)).fetchone()
+        return None if row is None else json.loads(row[0])
 
     def is_new(self, node_id, boot, seq):
         with self.lock:
@@ -144,6 +158,9 @@ class Gateway:
         self.last_image = {}  # node_id -> monotonic time of the last image kept
         self.images = {}  # node_id -> (ts, jpeg): the newest image not yet uploaded; images skip the outbox
         self.images_lock = threading.Lock()
+        self.latest = {}  # node_id -> (monotonic time, readings): every sample, for the control loop
+        self.offline = set()  # nodes whose last status was "offline"
+        self.nodes_lock = threading.Lock()
         self.now = lambda: datetime.now(timezone.utc)
         self.mono = time.monotonic
 
@@ -184,6 +201,11 @@ class Gateway:
             items, self.images = self.images, {}
         return [(n, ts, jpeg) for n, (ts, jpeg) in items.items()]
 
+    def node_readings(self):
+        """Copies of (latest readings per node, offline nodes), for the control loop on another thread."""
+        with self.nodes_lock:
+            return dict(self.latest), set(self.offline)
+
     def _frame(self, type_, ts, payload):
         return {"id": str(uuid.uuid4()), "type": type_, "ts": iso(ts), "payload": payload}
 
@@ -193,6 +215,9 @@ class Gateway:
             return  # QoS 1 redelivery
         seen = (node_id, msg["boot"], msg["seq"])
         mono = self.mono()
+        with self.nodes_lock:
+            self.latest[node_id] = (mono, msg["readings"])
+            self.offline.discard(node_id)
         if mono - self.last_kept.get(node_id, -self.interval_s) < self.interval_s:
             self.outbox.add(None, seen)  # still counts as seen, but is not uploaded
             return
@@ -203,6 +228,8 @@ class Gateway:
 
     def _status(self, msg, node_id):
         validate_status(msg, node_id)
+        with self.nodes_lock:
+            self.offline.add(node_id) if msg["state"] == "offline" else self.offline.discard(node_id)
         payload = {"node_id": node_id, "state": msg["state"]}
         self.outbox.add(self._frame("node_status", self.now(), payload))
 
@@ -215,16 +242,24 @@ class FirestoreSink:
     """Writes frames as gateways/{gateway_id}/nodes/{node_id} (latest + status) and its history
     gateways/{gateway_id}/nodes/{node_id}/readings/{frame_id}.
 
+    The station's frames go to gateways/{gateway_id} (`tank`, `control`), its history to .../tank_readings/{frame_id}
+    and a command's `result` to .../commands/{command_id}.
+
     A gateway is the grouping unit (one greenhouse) and a node is one pot. The gateway only ever writes `latest` and
-    `status` on a node document and creates the gateway document empty: `name`, `layout` and `config` (plant, ranges)
-    belong to the dashboard and are never touched here.
+    `status` on a node document and `tank` and `control` on its own, which it otherwise creates empty: `name`, `layout`,
+    `positions`, `control_config` and `config` (plant, ranges) belong to the dashboard and are never touched here.
     """
 
-    def __init__(self, gateway_id, key_file=None, db=None):
+    def __init__(self, gateway_id, key_file=None, db=None, project_id=None):
         if db is None:
             from google.cloud import firestore
 
-            db = firestore.Client.from_service_account_json(key_file)
+            if os.environ.get("FIRESTORE_EMULATOR_HOST"):  # local testing: no key needed
+                from google.auth.credentials import AnonymousCredentials
+
+                db = firestore.Client(project=project_id or "demo-smartflora", credentials=AnonymousCredentials())
+            else:
+                db = firestore.Client.from_service_account_json(key_file)
         self.db = db
         self.gateway = db.collection("gateways").document(gateway_id)
         self.created = False  # the empty gateway document is written once
@@ -238,6 +273,18 @@ class FirestoreSink:
         for f in frames:
             p = f["payload"]
             ts = parse_ts(f["ts"])
+            if f["type"] == "tank_telemetry":
+                data = {"ts": ts, "readings": p["readings"], "faults": p["faults"]}
+                batch.set(self.gateway.collection("tank_readings").document(f["id"]), data)
+                batch.set(self.gateway, {"tank": data}, merge=["tank"])
+                continue
+            if f["type"] == "control_state":
+                batch.set(self.gateway, {"control": {"ts": ts, **p}}, merge=["control"])
+                continue
+            if f["type"] == "result":
+                result = {"ts": ts, **{k: v for k, v in p.items() if k != "ref"}}
+                batch.set(self.gateway.collection("commands").document(p["ref"]), {"result": result}, merge=["result"])
+                continue
             node = self.gateway.collection("nodes").document(p["node_id"])
             if f["type"] == "telemetry":
                 data = {"ts": ts, "node_id": p["node_id"], "readings": p["readings"], "faults": p["faults"]}
@@ -279,6 +326,19 @@ def upload_forever(outbox, sink, stop):
         delay = 1
 
 
+def flush(outbox, sink):
+    """One last attempt to upload what is queued, e.g. "pump off" when the service stops. Failures are left queued."""
+    ns, frames = outbox.batch()
+    if not frames:
+        return
+    try:
+        sink.write(frames)
+    except Exception:
+        log.exception("could not upload the last %d frames; they stay queued", len(frames))
+        return
+    outbox.delete(ns)
+
+
 def image_forever(gateway, sink, stop):
     """Upload the newest pot images. A failed upload is dropped: the next picture replaces it anyway."""
     while not stop.wait(1):
@@ -299,7 +359,17 @@ def main(config_path):
     outbox = Outbox(cfg["outbox_path"])
     up = cfg["upload"]
     gateway = Gateway(outbox, up["telemetry_interval_s"], image_interval_s=up.get("image_interval_s", 60))
-    sink = FirestoreSink(gateway_id, key_file=cfg["firebase"]["key_file"])
+    firebase = cfg.get("firebase", {})
+    sink = FirestoreSink(gateway_id, key_file=firebase.get("key_file"), project_id=firebase.get("project_id"))
+    station = None
+    if "hardware" in cfg:
+        import cloud
+        import hardware
+        from control import Controller
+        from station import Station
+
+        sensors, relays = hardware.build(cfg)
+        station = Station(gateway, Controller(relays, cfg.get("control")), sensors, cfg["tank"], up["telemetry_interval_s"])
     m = cfg["mqtt"]
 
     # Fixed client id + persistent session: Mosquitto queues QoS 1 messages while the gateway is down.
@@ -321,9 +391,19 @@ def main(config_path):
     threading.Thread(target=image_forever, args=(gateway, sink, stop), daemon=True).start()
     signal.signal(signal.SIGTERM, lambda *_: stop.set())
     signal.signal(signal.SIGINT, lambda *_: stop.set())
+    watches = []
     try:
+        if station:
+            threading.Thread(target=station.run, args=(stop,), daemon=True).start()
+            watches = cloud.watch(sink, station)
         upload_forever(outbox, sink, stop)
     finally:
+        stop.set()
+        for w in watches:
+            w.unsubscribe()
+        if station:
+            station.close()  # pump and fan off
+            flush(outbox, sink)
         client.loop_stop()
         client.disconnect()
 
