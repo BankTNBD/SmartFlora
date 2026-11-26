@@ -3,13 +3,16 @@
 // It is a separate device from the pot's sensor node but publishes under that node's id (secrets.h), so the
 // picture belongs to the pot. The gateway keeps only the newest picture (contracts/README.md, "Pot pictures").
 // The camera has its own MQTT client id and no Last Will: the pot's online/offline status stays the node's.
+// New firmware can be pushed over Wi-Fi (ota.h).
 #include <Arduino.h>
 #include <WiFi.h>
 #include <espMqttClient.h>
 
 #include "esp_camera.h"
+#include "ota.h"
 #include "secrets.h"  // copy secrets.example.h
 
+constexpr char FW_VERSION[] = "0.2.0";  // raise on every release: printed at boot and announced over mDNS
 constexpr uint32_t IMAGE_MS = 60000;  // keep in step with image_interval_s in the gateway config
 constexpr uint32_t RECONNECT_MS = 5000;
 constexpr size_t MAX_JPEG = 60000;  // far below the gateway's 600,000-byte limit; larger means something is wrong
@@ -77,6 +80,18 @@ bool initCamera() {
   return true;
 }
 
+// The driver captures in the background, so it is shut down while an update writes the flash.
+void stopCamera() {
+  if (!camReady) return;
+  camReady = false;
+  esp_camera_deinit();
+}
+
+// After a failed update the old firmware keeps running, so bring the camera back.
+void restartCamera() {
+  if (!camReady) camReady = initCamera();
+}
+
 void takeAndPublish() {
   // The first frames after init or a long pause are badly exposed; take the second.
   camera_fb_t* fb = esp_camera_fb_get();
@@ -111,17 +126,19 @@ void setup() {
   WiFi.macAddress(mac);
   snprintf(clientId, sizeof(clientId), "cam-%02x%02x%02x%02x%02x%02x", mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
   snprintf(topicImage, sizeof(topicImage), "smartflora/v1/%s/image", POT_NODE_ID);
-  Serial.printf("%s -> %s\n", clientId, topicImage);
+  Serial.printf("%s -> %s, firmware %s\n", clientId, topicImage, FW_VERSION);
 
   mqtt.setServer(MQTT_HOST, 1883);
   mqtt.setClientId(clientId);
   mqtt.setCredentials(MQTT_USER, MQTT_PASSWORD);
+  ota::begin(clientId, FW_VERSION, stopCamera, restartCamera);
   WiFi.begin(WIFI_SSID, WIFI_PASSWORD);  // the core reconnects on its own after a drop
   lastShotMs = millis() - IMAGE_MS + 8000;  // first picture 8 s after boot, once Wi-Fi and MQTT are up
   lastConnectMs = millis() - RECONNECT_MS;
 }
 
 void loop() {
+  ota::handle();
   mqtt.loop();
   uint32_t now = millis();
   if (WiFi.status() == WL_CONNECTED && mqtt.disconnected() && now - lastConnectMs >= RECONNECT_MS) {

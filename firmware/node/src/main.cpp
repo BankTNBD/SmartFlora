@@ -3,18 +3,20 @@
 //   smartflora/v1/{node_id}/telemetry  QoS 1, not retained, every CYCLE_MS
 //   smartflora/v1/{node_id}/status     QoS 1, retained: "online" on connect, "offline" as the Last Will
 // Each telemetry line is also printed to serial.
+// New firmware can be pushed over Wi-Fi (ota.h).
 #include <Arduino.h>
 #include <Preferences.h>
 #include <WiFi.h>
 #include <espMqttClient.h>
 
+#include "ota.h"
 #include "sensors.h"
 #include "secrets.h"  // copy secrets.example.h
 
 constexpr uint32_t CYCLE_MS = 5000;
 constexpr uint32_t WARMUP_MS = 2000;  // the DHT21 needs about 2 s after power-up before its first read
 constexpr uint32_t RECONNECT_MS = 5000;
-constexpr char FW_VERSION[] = "0.2.0";
+constexpr char FW_VERSION[] = "0.3.0";  // raise on every release: node status reports it
 
 // espMqttClient keeps pointers to the client id, topic and Last Will payload, so these must outlive it.
 char nodeId[18];  // "node-" + 12 hex digits
@@ -129,6 +131,7 @@ void setup() {
   mqtt.setCredentials(MQTT_USER, MQTT_PASSWORD);
   mqtt.setWill(topicStatus, 1, true, willPayload);
   mqtt.onConnect([](bool) { publishOnline(); });
+  ota::begin(nodeId);
 
   WiFi.begin(WIFI_SSID, WIFI_PASSWORD);  // the core reconnects on its own after a drop
   lastSampleMs = millis() - CYCLE_MS + WARMUP_MS;  // first sample once the sensors have warmed up
@@ -136,6 +139,7 @@ void setup() {
 }
 
 void loop() {
+  ota::handle();
   mqtt.loop();
   uint32_t now = millis();
 

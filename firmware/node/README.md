@@ -17,11 +17,11 @@ All sensors take 3V3 and GND. `soil_moisture_pct` comes from the dry/wet constan
 
 ## Wi-Fi and MQTT settings
 
-Copy [`src/secrets.example.h`](src/secrets.example.h) to `src/secrets.h` (git-ignored) and fill in the Wi-Fi name/password, the gateway's IP and the MQTT user/password. Use an IP, not `smartflora-gw.local`, so give the Pi a fixed IP on the router.
+Copy [`src/secrets.example.h`](src/secrets.example.h) to `src/secrets.h` (git-ignored) and fill in the Wi-Fi name/password, the gateway's IP and the MQTT user/password. Use an IP, not `smartflora-gw.local`, so give the Pi a fixed IP on the router. To update over Wi-Fi, also set `OTA_PASSWORD` (see below).
 
 ## Build and flash
 
-The one environment is `node` (`esp32dev`). The serial port is per machine: copy [`platformio.local.ini.example`](platformio.local.ini.example) to `platformio.local.ini` (git-ignored) and set your port (`pio device list`). Without it PlatformIO auto-detects the port.
+Both environments build the same firmware for `esp32dev`: `node` (the default) flashes over USB, `node_ota` over Wi-Fi. The serial port is per machine: copy [`platformio.local.ini.example`](platformio.local.ini.example) to `platformio.local.ini` (git-ignored) and set your port (`pio device list`). Without it PlatformIO auto-detects the port.
 
 PlatformIO Core is not on `PATH` by default; use `~/.platformio/penv/bin/pio` or `export PATH="$HOME/.platformio/penv/bin:$PATH"`.
 
@@ -29,3 +29,57 @@ PlatformIO Core is not on `PATH` by default; use `~/.platformio/penv/bin/pio` or
 pio run -e node -t upload    # flash
 pio device monitor           # serial at 115200
 ```
+
+## Update over Wi-Fi (OTA)
+
+The node accepts new firmware from a computer on the same network (ArduinoOTA, UDP port 3232), protected by a password. With an empty or missing `OTA_PASSWORD` it does not listen at all.
+
+### Set up once
+
+1. In `src/secrets.h`, set `#define OTA_PASSWORD "..."` (letters, digits, `-` and `_` only; make it long).
+2. In `platformio.local.ini`, add the node's address and the same password:
+
+   ```ini
+   [env:node_ota]
+   upload_port = 192.168.1.60    ; or node-xxxxxxxxxxxx.local
+   upload_flags = --auth=the-same-password
+   ```
+
+3. Flash **over USB** (`pio run -e node -t upload`). A node whose firmware has no OTA cannot receive it over the air.
+4. The serial monitor shows `OTA ready: node-xxxxxxxxxxxx.local (192.168.x.x)` once Wi-Fi is up. A DHCP reservation on the router keeps that IP stable.
+
+### Each update
+
+1. Raise `FW_VERSION` in `src/main.cpp`.
+2. Upload (add `--upload-port <address>` to pick another node):
+
+   ```bash
+   pio run -e node_ota -t upload
+   ```
+
+3. Telemetry pauses while the image transfers, then the node restarts. Confirm that its status reports the new `fw_version` (and `reset_reason` `software`), on the Pi:
+
+   ```bash
+   mosquitto_sub -h localhost -u smartflora -P '<mqtt password>' -t 'smartflora/v1/+/status' -v
+   ```
+
+To change the password, put the new one in `src/secrets.h` and upload while `--auth` still holds the old one, then update `--auth`.
+
+### Limits
+
+- There is no automatic rollback. A build that crashes, or cannot join Wi-Fi (wrong `secrets.h`), has to be replaced over USB. `node_ota` refuses to build with an empty `OTA_PASSWORD`, but it cannot check the other settings.
+- The password is checked with an MD5 challenge and the image is neither encrypted nor signed. Use OTA on a trusted network only, and do not expose port 3232 to the internet.
+- `ota_quiet.py` keeps the password out of the normal upload log. Verbose mode (`-v`) still prints it.
+
+### Troubleshooting
+
+| Upload shows | Cause and fix |
+|---|---|
+| `Please specify IP address or host name`, or `Host /dev/cu... Not Found` | `[env:node_ota]` with `upload_port` is missing from `platformio.local.ini` |
+| `Host node-....local Not Found` | The `.local` name does not resolve: use the IP |
+| `No response from the ESP` | Wrong address; node off or on another network (guest Wi-Fi, client isolation); `OTA_PASSWORD` empty in the running firmware (serial shows `OTA off`); firmware without OTA (flash over USB) |
+| `Authentication Failed` | `--auth` differs from the `OTA_PASSWORD` of the firmware **now running** on the node |
+| `No response from device` after `Authenticating...OK` | The node connects back to the computer on a random TCP port: allow incoming connections for Python in the firewall, or add `--host_port=45000` on a second line of `upload_flags` and open that port |
+| `Error Uploading`; serial shows `OTA: failed (error N)` | Usually weak Wi-Fi: move closer to the access point and retry. N: 1 begin (image too big), 2 connect back, 3 receive, 4 verify. The old firmware keeps running |
+
+On macOS, also check that the app running the command is allowed under System Settings > Privacy & Security > Local Network.
