@@ -2,3 +2,9 @@
 [env]
 upload_port = /dev/cu.usbserial-XXXX
 monitor_port = /dev/cu.usbserial-XXXX
+
+; Over-the-air upload (`pio run -e node_ota -t upload`): the node's IP or <node_id>.local, and the OTA_PASSWORD of the
+; firmware now running on it. Use letters, digits, - and _ only: PlatformIO treats characters such as $ and ; specially.
+[env:node_ota]
+upload_port = 192.168.1.60
+upload_flags = --auth=your-ota-password
