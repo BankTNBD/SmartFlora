@@ -8,25 +8,15 @@
 
 namespace sensors {
 
-#ifdef ESP8266
-// NodeMCU-style header labels (D0-D9, S0-S3, A0). Pin numbers below are GPIOs, so they work on any ESP8266 board.
-constexpr uint8_t PIN_DHT = 14;      // AM2301 DATA   (header D5)
-constexpr uint8_t PIN_ONEWIRE = 12;  // DS18B20 DATA  (header D6)
-constexpr uint8_t PIN_SDA = 4;       // BH1750 SDA    (header D2)
-constexpr uint8_t PIN_SCL = 5;       // BH1750 SCL    (header D1)
-constexpr uint8_t PIN_SOIL = A0;     // only ADC, 10-bit, 0-3.3 V on the header
-constexpr int ADC_MAX = 1023;
-#else
-constexpr uint8_t PIN_DHT = 27;
-constexpr uint8_t PIN_ONEWIRE = 25;
-constexpr uint8_t PIN_SDA = 21;
-constexpr uint8_t PIN_SCL = 22;
-constexpr uint8_t PIN_SOIL = 34;  // ESP32 ADC1 only: ADC2 is unusable while Wi-Fi is on
-constexpr int ADC_MAX = 4095;
-#endif
-
-constexpr int SOIL_DRY_RAW = ADC_MAX * 3 / 4;
-constexpr int SOIL_WET_RAW = ADC_MAX / 4;
+// GPIO numbers, as printed on an ESP32 DevKit (D27 = GPIO 27).
+constexpr uint8_t PIN_DHT = 27;      // AM2301 DATA
+constexpr uint8_t PIN_ONEWIRE = 25;  // DS18B20 DATA
+constexpr uint8_t PIN_SDA = 21;      // BH1750 SDA
+constexpr uint8_t PIN_SCL = 22;      // BH1750 SCL
+constexpr uint8_t PIN_SOIL = 34;     // ADC1 only: ADC2 is unusable while Wi-Fi is on
+// Raw 12-bit values of a resistive probe (pins S, +, -): about 0 when dry, higher when wet. Wet measured in water.
+constexpr int SOIL_DRY_RAW = 0;
+constexpr int SOIL_WET_RAW = 1970;
 
 enum Sensor : uint8_t { DS18B20, SOIL, DHT22, BH1750_ };  // order of node-status "sensors"
 
@@ -92,7 +82,9 @@ inline bool readSoil(int& raw, int& pct, const char*& fault) {
   }
   raw = (int)(sum / 16);
   pct = constrain(map(raw, SOIL_DRY_RAW, SOIL_WET_RAW, 0, 100), 0, 100);
-  fault = (raw <= 2) ? "disconnected" : nullptr;  // an unpowered or unplugged blade pulls the pin to 0
+  // An unpowered or unplugged probe reads 0. A bone-dry resistive one can too; reporting that as a fault is the safe
+  // side, since auto mode does not water on a missing value.
+  fault = (raw <= 2) ? "disconnected" : nullptr;
   mark(SOIL, fault);
   return !fault;
 }

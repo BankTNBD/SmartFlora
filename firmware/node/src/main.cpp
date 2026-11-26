@@ -1,16 +1,11 @@
-// Sensor node: real AM2301 (DHT21), DS18B20, BH1750 and capacitive soil moisture sensors.
+// Sensor node (ESP32): real AM2301 (DHT21), DS18B20, BH1750 and soil moisture sensors.
 // Publishes to the gateway's Mosquitto as defined in contracts/node-gateway:
 //   smartflora/v1/{node_id}/telemetry  QoS 1, not retained, every CYCLE_MS
 //   smartflora/v1/{node_id}/status     QoS 1, retained: "online" on connect, "offline" as the Last Will
 // Each telemetry line is also printed to serial.
 #include <Arduino.h>
-#ifdef ESP8266
-#include <EEPROM.h>
-#include <ESP8266WiFi.h>
-#else
 #include <Preferences.h>
 #include <WiFi.h>
-#endif
 #include <espMqttClient.h>
 
 #include "sensors.h"
@@ -35,36 +30,15 @@ uint32_t lastConnectMs = 0;
 
 // Boot counter: with seq it is the gateway's de-duplication key, so it must grow on every reset.
 uint32_t nextBootCount() {
-#ifdef ESP8266
-  EEPROM.begin(4);
-  uint32_t n;
-  EEPROM.get(0, n);
-  if (n == 0xFFFFFFFF) n = 0;  // blank flash
-  n++;
-  EEPROM.put(0, n);
-  EEPROM.commit();
-  return n;
-#else
   Preferences prefs;
   prefs.begin("smartflora", false);
   uint32_t n = prefs.getUInt("boot", 0) + 1;
   prefs.putUInt("boot", n);
   prefs.end();
   return n;
-#endif
 }
 
 const char* resetReason() {
-#ifdef ESP8266
-  switch (ESP.getResetInfoPtr()->reason) {
-    case REASON_DEFAULT_RST: return "power_on";
-    case REASON_SOFT_RESTART: return "software";
-    case REASON_WDT_RST:
-    case REASON_SOFT_WDT_RST: return "watchdog";
-    case REASON_DEEP_SLEEP_AWAKE: return "deep_sleep";
-    default: return "other";
-  }
-#else
   switch (esp_reset_reason()) {
     case ESP_RST_POWERON: return "power_on";
     case ESP_RST_SW: return "software";
@@ -75,7 +49,6 @@ const char* resetReason() {
     case ESP_RST_DEEPSLEEP: return "deep_sleep";
     default: return "other";
   }
-#endif
 }
 
 void publishOnline() {
@@ -139,9 +112,7 @@ void publishTelemetry() {
 
 void setup() {
   Serial.begin(115200);
-#ifndef ESP8266
   analogReadResolution(12);
-#endif
   boot = nextBootCount();
   sensors::begin();
 
