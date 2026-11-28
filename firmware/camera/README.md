@@ -17,6 +17,9 @@ cable, and to aim the camera (its `/stream` page).
 - Change `IMAGE_MS` together with `image_interval_s` in the gateway config: the gateway drops pictures that arrive faster.
 - Check on the Pi: `mosquitto_sub -h localhost -u smartflora -P ... -t 'smartflora/v1/+/image' -C 1 | wc -c`
 
+If `loop()` hangs for 30 s (`WATCHDOG_S`), for example inside the camera driver, the task watchdog restarts the board;
+serial shows `Task watchdog got triggered`. Losing Wi-Fi or the broker does not restart it.
+
 ## Update over Wi-Fi (OTA)
 
 The camera accepts new firmware from a computer on the same network, like the sensor node: password protected, and off

@@ -37,6 +37,7 @@ inline void begin(const char* hostname, const char* fwVersion, void (*beforeUpda
     Serial.println("OTA: receiving");
     beforeUpdate();
   });
+  ArduinoOTA.onProgress([](unsigned, unsigned) { feedLoopWDT(); });  // a transfer outlasts the watchdog timeout
   ArduinoOTA.onEnd([] { Serial.println("OTA: done, restarting"); });
   ArduinoOTA.onError([afterFailure](ota_error_t e) {
     Serial.printf("OTA: failed (error %u)\n", (unsigned)e);

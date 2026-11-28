@@ -30,6 +30,7 @@ inline void begin(const char* hostname) {
   ArduinoOTA.setHostname(hostname);
   ArduinoOTA.setPassword(OTA_PASSWORD);
   ArduinoOTA.onStart([] { Serial.println("OTA: receiving"); });
+  ArduinoOTA.onProgress([](unsigned, unsigned) { feedLoopWDT(); });  // a transfer outlasts the watchdog timeout
   ArduinoOTA.onEnd([] { Serial.println("OTA: done, restarting"); });
   ArduinoOTA.onError([](ota_error_t e) { Serial.printf("OTA: failed (error %u)\n", (unsigned)e); });
 }

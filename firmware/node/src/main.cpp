@@ -4,9 +4,11 @@
 //   smartflora/v1/{node_id}/status     QoS 1, retained: "online" on connect, "offline" as the Last Will
 // Each telemetry line is also printed to serial.
 // New firmware can be pushed over Wi-Fi (ota.h).
+// The task watchdog restarts the board if loop() hangs.
 #include <Arduino.h>
 #include <Preferences.h>
 #include <WiFi.h>
+#include <esp_task_wdt.h>
 #include <espMqttClient.h>
 
 #include "ota.h"
@@ -16,6 +18,7 @@
 constexpr uint32_t CYCLE_MS = 5000;
 constexpr uint32_t WARMUP_MS = 2000;  // the DHT21 needs about 2 s after power-up before its first read
 constexpr uint32_t RECONNECT_MS = 5000;
+constexpr uint32_t WATCHDOG_S = 30;  // a loop() that stops coming round for this long restarts the node
 constexpr char FW_VERSION[] = "0.3.0";  // raise on every release: node status reports it
 
 // espMqttClient keeps pointers to the client id, topic and Last Will payload, so these must outlive it.
@@ -139,6 +142,10 @@ void setup() {
   WiFi.begin(WIFI_SSID, WIFI_PASSWORD);  // the core reconnects on its own after a drop
   lastSampleMs = millis() - CYCLE_MS + WARMUP_MS;  // first sample once the sensors have warmed up
   lastConnectMs = millis() - RECONNECT_MS;  // first connect attempt right away
+
+  // The new timeout also applies to the core 0 idle task, which the system already watches.
+  esp_task_wdt_init(WATCHDOG_S, /*panic=*/true);  // panic: restart
+  enableLoopWDT();                                // the core feeds it before every loop()
 }
 
 void loop() {

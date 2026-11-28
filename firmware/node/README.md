@@ -2,6 +2,10 @@
 
 PlatformIO project (Arduino framework). Reads the four real sensors in [`src/sensors.h`](src/sensors.h) every 5 s and publishes telemetry to the gateway's Mosquitto (`smartflora/v1/{node_id}/telemetry`), printing the same JSON line to serial, matching [`node-telemetry.schema.json`](../../contracts/node-gateway/node-telemetry.schema.json). A sensor that fails reads `null` and is listed in `faults`. It also publishes a retained `online` status on connect, with an `offline` Last Will ([`node-status.schema.json`](../../contracts/node-gateway/node-status.schema.json)); the per-sensor `ok` / `fault` / `absent` comes from the latest reads. `boot` is a counter kept in NVS and increments on every reset.
 
+## Watchdog
+
+If `loop()` (OTA, MQTT reconnect, sensor reads) does not come round for 30 s (`WATCHDOG_S`), the task watchdog restarts the node, and the next status reports `reset_reason` `watchdog`. An OTA transfer feeds it as data arrives. A node that merely cannot reach Wi-Fi or the broker is not restarted.
+
 ## Wiring
 
 ESP32 DevKit; the pin labels on the board are the GPIO numbers.
