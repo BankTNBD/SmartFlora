@@ -39,7 +39,7 @@ constexpr size_t MAX_JPEG = 60000;  // far below the gateway's 600,000-byte limi
 #define PCLK_GPIO_NUM 22
 
 // espMqttClient keeps pointers to these, so they must outlive it.
-char clientId[16];  // "cam-" + 12 hex digits
+char clientId[17];  // "cam-" + 12 hex digits
 char topicImage[48];
 
 // The client runs on a FreeRTOS task of its own, so loop() must not call mqtt.loop(): two tasks would then drive one
