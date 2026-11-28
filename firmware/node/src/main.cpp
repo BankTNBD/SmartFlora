@@ -24,7 +24,10 @@ char topicTelemetry[48];
 char topicStatus[48];
 char willPayload[64];
 
-espMqttClient mqtt;
+// The client runs on a FreeRTOS task of its own, so loop() must not call mqtt.loop(): two tasks would then drive one
+// connection. The task ranks above loop() (priority 1) on the same core, so loop() cannot call connect() between the
+// task seeing "disconnected" and suspending itself, which would lose the wake-up.
+espMqttClient mqtt(/*priority=*/2, /*core=*/1);
 uint32_t boot = 0;
 uint32_t seq = 0;
 uint32_t lastSampleMs = 0;
@@ -140,7 +143,6 @@ void setup() {
 
 void loop() {
   ota::handle();
-  mqtt.loop();
   uint32_t now = millis();
 
   if (WiFi.status() == WL_CONNECTED && mqtt.disconnected() && now - lastConnectMs >= RECONNECT_MS) {
@@ -151,4 +153,5 @@ void loop() {
     lastSampleMs = now;
     publishTelemetry();
   }
+  delay(10);  // let the other tasks and the idle task run
 }

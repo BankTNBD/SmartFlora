@@ -39,7 +39,10 @@ constexpr size_t MAX_JPEG = 60000;  // far below the gateway's 600,000-byte limi
 char clientId[16];  // "cam-" + 12 hex digits
 char topicImage[48];
 
-espMqttClient mqtt;
+// The client runs on a FreeRTOS task of its own, so loop() must not call mqtt.loop(): two tasks would then drive one
+// connection. The task ranks above loop() (priority 1) on the same core, so loop() cannot call connect() between the
+// task seeing "disconnected" and suspending itself, which would lose the wake-up.
+espMqttClient mqtt(/*priority=*/2, /*core=*/1);
 bool camReady = false;
 uint32_t lastShotMs = 0;
 uint32_t lastConnectMs = 0;
@@ -139,7 +142,6 @@ void setup() {
 
 void loop() {
   ota::handle();
-  mqtt.loop();
   uint32_t now = millis();
   if (WiFi.status() == WL_CONNECTED && mqtt.disconnected() && now - lastConnectMs >= RECONNECT_MS) {
     lastConnectMs = now;
@@ -149,4 +151,5 @@ void loop() {
     lastShotMs = now;
     takeAndPublish();
   }
+  delay(10);  // let the other tasks and the idle task run
 }
