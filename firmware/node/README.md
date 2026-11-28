@@ -10,7 +10,7 @@ PlatformIO project (Arduino framework). Reads the four real sensors in [`src/sen
 | `loopTask` (Arduino `loop()`) | 1 / 1 | 8192 B | OTA, MQTT reconnect, builds and publishes the telemetry |
 | `mqttclient` (espMqttClient) | 1 / 2 | 5120 B | Network I/O; publishes the `online` status on connect |
 
-The sampler puts each sample in a one-slot queue (`xQueueOverwrite`); the other two tasks read it with `xQueuePeek`, so no mutex is needed. The first MQTT connect waits for the first sample, so the `online` status never reports sensors that have not been read yet. Do not call `mqtt.loop()`: the library task already runs it. Serial prints `sampler: N bytes of stack never used` when that low-water mark drops.
+The sampler puts each sample in a one-slot queue (`xQueueOverwrite`); the other two tasks read it with `xQueuePeek`, which needs no lock of its own. A mutex (`sensorLock`) guards the sensors: the sampler holds it for each read, and `loop()` takes it when an OTA transfer starts, so the update waits for a read under way and no new one starts until it fails or the node restarts. The first MQTT connect waits for the first sample, so the `online` status never reports sensors that have not been read yet. Do not call `mqtt.loop()`: the library task already runs it. Serial prints `sampler: N bytes of stack never used` when that low-water mark drops.
 
 ## Watchdog
 
