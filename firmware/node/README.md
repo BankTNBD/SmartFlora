@@ -1,10 +1,20 @@
 # firmware/node — sensor node (ESP32)
 
-PlatformIO project (Arduino framework). Reads the four real sensors in [`src/sensors.h`](src/sensors.h) every 5 s and publishes telemetry to the gateway's Mosquitto (`smartflora/v1/{node_id}/telemetry`), printing the same JSON line to serial, matching [`node-telemetry.schema.json`](../../contracts/node-gateway/node-telemetry.schema.json). A sensor that fails reads `null` and is listed in `faults`. It also publishes a retained `online` status on connect, with an `offline` Last Will ([`node-status.schema.json`](../../contracts/node-gateway/node-status.schema.json)); the per-sensor `ok` / `fault` / `absent` comes from the latest reads. `boot` is a counter kept in NVS and increments on every reset.
+PlatformIO project (Arduino framework). Reads the four real sensors in [`src/sensors.h`](src/sensors.h) every 5 s on a [task of their own](#tasks-freertos) and publishes telemetry to the gateway's Mosquitto (`smartflora/v1/{node_id}/telemetry`), printing the same JSON line to serial, matching [`node-telemetry.schema.json`](../../contracts/node-gateway/node-telemetry.schema.json). A sensor that fails reads `null` and is listed in `faults`. It also publishes a retained `online` status on connect, with an `offline` Last Will ([`node-status.schema.json`](../../contracts/node-gateway/node-status.schema.json)); the per-sensor `ok` / `fault` / `absent` comes from the latest reads. `boot` is a counter kept in NVS and increments on every reset.
+
+## Tasks (FreeRTOS)
+
+| Task | Core / priority | Stack | Work |
+|---|---|---|---|
+| `sampler` ([`sampler.h`](src/sampler.h)) | 1 / 3 | 4096 B | Reads the sensors every `CYCLE_MS`; sleeps during the DS18B20 conversion |
+| `loopTask` (Arduino `loop()`) | 1 / 1 | 8192 B | OTA, MQTT reconnect, builds and publishes the telemetry |
+| `mqttclient` (espMqttClient) | 1 / 2 | 5120 B | Network I/O; publishes the `online` status on connect |
+
+The sampler puts each sample in a one-slot queue (`xQueueOverwrite`); the other two tasks read it with `xQueuePeek`, so no mutex is needed. The first MQTT connect waits for the first sample, so the `online` status never reports sensors that have not been read yet. Do not call `mqtt.loop()`: the library task already runs it. Serial prints `sampler: N bytes of stack never used` when that low-water mark drops.
 
 ## Watchdog
 
-If `loop()` (OTA, MQTT reconnect, sensor reads) does not come round for 30 s (`WATCHDOG_S`), the task watchdog restarts the node, and the next status reports `reset_reason` `watchdog`. An OTA transfer feeds it as data arrives. A node that merely cannot reach Wi-Fi or the broker is not restarted.
+If `loop()` or the sampler task stalls for 30 s (`WATCHDOG_S`; for `loop()` up to one sampling cycle longer), the task watchdog restarts the node, and the next status reports `reset_reason` `watchdog`. An OTA transfer feeds it as data arrives. A node that merely cannot reach Wi-Fi or the broker is not restarted.
 
 ## Wiring
 
@@ -61,7 +71,7 @@ The node accepts new firmware from a computer on the same network (ArduinoOTA, U
    pio run -e node_ota -t upload
    ```
 
-3. Telemetry pauses while the image transfers, then the node restarts. Confirm that its status reports the new `fw_version` (and `reset_reason` `software`), on the Pi:
+3. Sampling and telemetry pause while the image transfers, then the node restarts. Confirm that its status reports the new `fw_version` (and `reset_reason` `software`), on the Pi:
 
    ```bash
    mosquitto_sub -h localhost -u smartflora -P '<mqtt password>' -t 'smartflora/v1/+/status' -v
