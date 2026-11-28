@@ -17,6 +17,8 @@ constexpr uint8_t PIN_SOIL = 34;     // ADC1 only: ADC2 is unusable while Wi-Fi 
 // Raw 12-bit values of a resistive probe (pins S, +, -): about 0 when dry, higher when wet. Wet measured in water.
 constexpr int SOIL_DRY_RAW = 0;
 constexpr int SOIL_WET_RAW = 1970;
+// DS18B20 at 12 bits converts in at most 750 ms. A delay of N ticks can end almost one tick early, hence the margin.
+constexpr uint32_t DS_CONVERSION_MS = 760;
 
 enum Sensor : uint8_t { DS18B20, SOIL, DHT22, BH1750_ };  // order of node-status "sensors"
 
@@ -38,12 +40,14 @@ inline void begin() {
   Wire.begin(PIN_SDA, PIN_SCL);
   dht.begin();
   ds.begin();
+  ds.setWaitForConversion(false);  // the library waits by spinning; readSoilTemp() sleeps instead
   lightReady = lightMeter.begin(BH1750::CONTINUOUS_HIGH_RES_MODE);
 }
 
-// Blocks ~750 ms for the 12-bit conversion.
+// Sleeps for the conversion, leaving the CPU to the other tasks.
 inline bool readSoilTemp(float& c, const char*& fault) {
   ds.requestTemperatures();
+  vTaskDelay(pdMS_TO_TICKS(DS_CONVERSION_MS));
   c = ds.getTempCByIndex(0);
   fault = nullptr;
   if (c == DEVICE_DISCONNECTED_C) fault = "disconnected";      // -127: no device, or the pull-up is missing

@@ -4,17 +4,20 @@
 // picture belongs to the pot. The gateway keeps only the newest picture (contracts/README.md, "Pot pictures").
 // The camera has its own MQTT client id and no Last Will: the pot's online/offline status stays the node's.
 // New firmware can be pushed over Wi-Fi (ota.h).
+// The task watchdog restarts the board if loop() hangs.
 #include <Arduino.h>
 #include <WiFi.h>
+#include <esp_task_wdt.h>
 #include <espMqttClient.h>
 
 #include "esp_camera.h"
 #include "ota.h"
 #include "secrets.h"  // copy secrets.example.h
 
-constexpr char FW_VERSION[] = "0.2.0";  // raise on every release: printed at boot and announced over mDNS
+constexpr char FW_VERSION[] = "0.3.0";  // raise on every release: printed at boot and announced over mDNS
 constexpr uint32_t IMAGE_MS = 60000;  // keep in step with image_interval_s in the gateway config
 constexpr uint32_t RECONNECT_MS = 5000;
+constexpr uint32_t WATCHDOG_S = 30;  // a loop() that stops coming round for this long restarts the camera
 constexpr size_t MAX_JPEG = 60000;  // far below the gateway's 600,000-byte limit; larger means something is wrong
 
 // AI-Thinker ESP32-CAM pinout
@@ -36,10 +39,13 @@ constexpr size_t MAX_JPEG = 60000;  // far below the gateway's 600,000-byte limi
 #define PCLK_GPIO_NUM 22
 
 // espMqttClient keeps pointers to these, so they must outlive it.
-char clientId[16];  // "cam-" + 12 hex digits
+char clientId[17];  // "cam-" + 12 hex digits
 char topicImage[48];
 
-espMqttClient mqtt;
+// The client runs on a FreeRTOS task of its own, so loop() must not call mqtt.loop(): two tasks would then drive one
+// connection. The task ranks above loop() (priority 1) on the same core, so loop() cannot call connect() between the
+// task seeing "disconnected" and suspending itself, which would lose the wake-up.
+espMqttClient mqtt(/*priority=*/2, /*core=*/1);
 bool camReady = false;
 uint32_t lastShotMs = 0;
 uint32_t lastConnectMs = 0;
@@ -135,11 +141,14 @@ void setup() {
   WiFi.begin(WIFI_SSID, WIFI_PASSWORD);  // the core reconnects on its own after a drop
   lastShotMs = millis() - IMAGE_MS + 8000;  // first picture 8 s after boot, once Wi-Fi and MQTT are up
   lastConnectMs = millis() - RECONNECT_MS;
+
+  // The new timeout also applies to the core 0 idle task, which the system already watches.
+  esp_task_wdt_init(WATCHDOG_S, /*panic=*/true);  // panic: restart
+  enableLoopWDT();                                // the core feeds it before every loop()
 }
 
 void loop() {
   ota::handle();
-  mqtt.loop();
   uint32_t now = millis();
   if (WiFi.status() == WL_CONNECTED && mqtt.disconnected() && now - lastConnectMs >= RECONNECT_MS) {
     lastConnectMs = now;
@@ -149,4 +158,5 @@ void loop() {
     lastShotMs = now;
     takeAndPublish();
   }
+  delay(10);  // let the other tasks and the idle task run
 }

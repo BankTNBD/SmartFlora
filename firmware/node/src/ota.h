@@ -21,21 +21,29 @@ namespace ota {
 constexpr bool ENABLED = sizeof(OTA_PASSWORD) > 1;  // sizeof counts the terminating NUL
 static bool listening = false;
 
-// Call once from setup(). The hostname is also the mDNS name: <hostname>.local
-inline void begin(const char* hostname) {
+// Call once from setup(). The hostname is also the mDNS name: <hostname>.local. beforeUpdate runs when a transfer is
+// about to start; afterFailure runs on every failed update, also one refused before beforeUpdate (wrong password).
+inline void begin(const char* hostname, void (*beforeUpdate)(), void (*afterFailure)()) {
   if (!ENABLED) {
     Serial.println("OTA off: OTA_PASSWORD is empty");
     return;
   }
   ArduinoOTA.setHostname(hostname);
   ArduinoOTA.setPassword(OTA_PASSWORD);
-  ArduinoOTA.onStart([] { Serial.println("OTA: receiving"); });
+  ArduinoOTA.onStart([beforeUpdate] {
+    Serial.println("OTA: receiving");
+    beforeUpdate();
+  });
+  ArduinoOTA.onProgress([](unsigned, unsigned) { feedLoopWDT(); });  // a transfer outlasts the watchdog timeout
   ArduinoOTA.onEnd([] { Serial.println("OTA: done, restarting"); });
-  ArduinoOTA.onError([](ota_error_t e) { Serial.printf("OTA: failed (error %u)\n", (unsigned)e); });
+  ArduinoOTA.onError([afterFailure](ota_error_t e) {
+    Serial.printf("OTA: failed (error %u)\n", (unsigned)e);
+    afterFailure();
+  });
 }
 
 // Call on every pass of loop(). Once a transfer starts, this does not return until it ends (a successful one restarts
-// the node), so no sensor read or publish runs in the middle of it.
+// the node), so nothing is published in the middle of it.
 inline void handle() {
   if (!ENABLED) return;
   if (!listening) {
