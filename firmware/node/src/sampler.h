@@ -2,10 +2,10 @@
 // Reads the sensors every period on a FreeRTOS task of its own, so loop() (OTA, MQTT) never waits for a slow sensor.
 // Only the newest sample is kept, in a one-slot queue that any task may read: loop() publishes it, and the MQTT task
 // takes the sensor states from it for the node status. After begin(), only this task reads the sensors.
+// It holds a mutex for each read. An OTA update takes that mutex (pause()), so the flash is never written mid-read.
 #include <Arduino.h>
 #include <esp_task_wdt.h>
-
-#include <atomic>
+#include <freertos/semphr.h>
 
 #include "sensors.h"
 
@@ -27,7 +27,8 @@ struct Sample {
 };
 
 static QueueHandle_t newest = nullptr;
-static std::atomic<bool> paused{false};
+static SemaphoreHandle_t sensorLock = nullptr;  // mutex: held during a read, or by loop() for an update
+static bool paused = false;                     // loop() holds sensorLock; only loop() touches this
 static uint32_t periodMs = 0;
 static uint32_t warmupMs = 0;
 
@@ -51,8 +52,10 @@ static void run(void*) {
   TickType_t wake = xTaskGetTickCount();
   for (;;) {
     esp_task_wdt_reset();
-    if (!paused) {
+    // No waiting: while an update holds the lock this cycle is skipped, and the watchdog is still fed.
+    if (xSemaphoreTake(sensorLock, 0) == pdTRUE) {
       const Sample s = read(seq++);
+      xSemaphoreGive(sensorLock);
       xQueueOverwrite(newest, &s);
       const UBaseType_t stackFree = uxTaskGetStackHighWaterMark(nullptr);  // in bytes on the ESP32
       if (stackFree < leastStackFree) {
@@ -70,6 +73,8 @@ inline void begin(uint32_t period, uint32_t warmup) {
   warmupMs = warmup;
   newest = xQueueCreate(1, sizeof(Sample));
   configASSERT(newest);
+  sensorLock = xSemaphoreCreateMutex();
+  configASSERT(sensorLock);
   const BaseType_t created = xTaskCreatePinnedToCore(run, "sampler", STACK_BYTES, nullptr, PRIORITY, nullptr, CORE);
   configASSERT(created == pdPASS);
 }
@@ -77,8 +82,20 @@ inline void begin(uint32_t period, uint32_t warmup) {
 // Copies the newest sample, leaving it in place. False until the first one is ready.
 inline bool latest(Sample& out) { return xQueuePeek(newest, &out, 0) == pdTRUE; }
 
-// No new read starts while paused; one already under way finishes.
-inline void pause() { paused = true; }
-inline void resume() { paused = false; }
+// pause() and resume() are for loop() only: a mutex must be released by the task that took it.
+// Waits for a read under way to finish; no new one starts until resume(). If the sampler hangs while holding the
+// lock, loop() waits here and the watchdog restarts the node.
+inline void pause() {
+  if (paused) return;
+  xSemaphoreTake(sensorLock, portMAX_DELAY);
+  paused = true;
+}
+
+// Safe without a pause(): an update refused before it started (wrong password) never took the lock.
+inline void resume() {
+  if (!paused) return;
+  paused = false;
+  xSemaphoreGive(sensorLock);
+}
 
 }  // namespace sampler
