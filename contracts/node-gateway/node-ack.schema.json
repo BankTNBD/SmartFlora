@@ -1,0 +1,15 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://smartflora.example/contracts/v1/node-gateway/node-ack.schema.json",
+  "title": "Telemetry acknowledgement",
+  "description": "Gateway -> Sensor node. MQTT topic smartflora/v1/{node_id}/ack, QoS 1, not retained. Answers one telemetry message, and is sent only once the gateway is done with that sample: it is safe in the gateway's database, or it can never be accepted. A message without a readable boot and seq gets no answer.",
+  "type": "object",
+  "required": ["node_id", "boot", "seq", "status"],
+  "additionalProperties": false,
+  "properties": {
+    "node_id": { "$ref": "../common/common.schema.json#/$defs/nodeId" },
+    "boot": { "description": "From the telemetry being answered.", "type": "integer", "minimum": 0 },
+    "seq": { "description": "From the telemetry being answered.", "type": "integer", "minimum": 0 },
+    "status": { "description": "accepted: stored. duplicate: stored earlier. rejected: invalid, resending it would not help. The node drops the sample in all three cases.", "enum": ["accepted", "duplicate", "rejected"] }
+  }
+}

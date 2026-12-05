@@ -68,6 +68,18 @@ class Delivery(unittest.TestCase):
         r = metrics(lines)
         self.assertEqual((r["delivered"], r["expected"], r["duplicates"]), (4, 4, 1))
 
+    def test_samples_that_waited_in_the_node_are_counted(self):
+        def waited(seq, at, age):
+            return line(at, "telemetry", {"boot": 1, "seq": seq, "uptime_s": 2 + 5 * seq, "age_s": age})
+
+        # sample 1 is sent again while the gateway is down; 1 to 3 get through together at t=100
+        lines = [waited(0, 0, 0), waited(1, 5, 0), waited(1, 100, 95), waited(2, 100, 90), waited(3, 101, 86),
+                 waited(4, 102, 82), waited(5, 103, 3)]
+        result = metrics(lines)
+        self.assertEqual((result["delivered"], result["expected"], result["duplicates"]), (6, 6, 1))
+        self.assertEqual((result["late"], result["longest_delay_s"]), (3, 90))  # 1 arrived in time the first time
+        self.assertIn("delivered late           3 samples", m.report(m.analyse(lines)))
+
     def test_nodes_are_counted_separately(self):
         other = "node-bbbbbbbbbbbb"
         lines = [sample(s) for s in range(10)] + [sample(s, node=other) for s in range(0, 10, 2)]

@@ -6,7 +6,7 @@
   "oneOf": [
     {
       "title": "telemetry",
-      "description": "One sensor-node sample, forwarded after the gateway has de-duplicated it by (node_id, boot, seq). ts is the node's sample time, or the gateway's arrival time when the node sent none.",
+      "description": "One sensor-node sample, forwarded after the gateway has de-duplicated it by (node_id, boot, seq). ts is the node's sample time, or the gateway's arrival time minus the node's age_s when the node sent none.",
       "type": "object",
       "required": ["id", "type", "ts", "payload"],
       "additionalProperties": false,

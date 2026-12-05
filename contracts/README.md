@@ -12,6 +12,8 @@ contracts/
   node-gateway/                   - Sensor node → Gateway (MQTT)
     node-telemetry.schema.json
     node-telemetry.example.json
+    node-ack.schema.json
+    node-ack.example.json
     node-status.schema.json
     node-status.example.json
   gateway-cloud/                  - Gateway ↔ Cloud (HTTP + WebSocket)
@@ -39,12 +41,21 @@ Rules:
 
 ## node-gateway
 
-Transport is MQTT through Mosquitto on the gateway. Both topics use QoS 1.
+Transport is MQTT through Mosquitto on the gateway. These topics use QoS 1.
 
 | Topic | Retained | Schema | Sent when |
 |---|---|---|---|
-| `smartflora/v1/{node_id}/telemetry` | no | [`node-telemetry`](node-gateway/node-telemetry.schema.json) | every sampling cycle |
+| `smartflora/v1/{node_id}/telemetry` | no | [`node-telemetry`](node-gateway/node-telemetry.schema.json) | every sampling cycle, and again until acknowledged |
+| `smartflora/v1/{node_id}/ack` (gateway → node) | no | [`node-ack`](node-gateway/node-ack.schema.json) | the gateway is done with a sample |
 | `smartflora/v1/{node_id}/status` | yes | [`node-status`](node-gateway/node-status.schema.json) | on connect (`online`), and as the Last Will (`offline`) when the node drops |
+
+**Delivery of telemetry.** The MQTT acknowledgement (PUBACK) only says that the broker has the message, which it also says while the gateway service is down. So the gateway answers each sample itself, after storing it:
+
+1. The node keeps every sample in a buffer in RAM and sends the oldest one, with `age_s`.
+2. The gateway validates it, commits it to its database and publishes the `ack` (`accepted`, `duplicate` or `rejected`).
+3. The node drops the sample and sends the next one. Without an `ack` it sends the same sample again, with a new `age_s`, after 5 s, then 10, 20 and every 30 s.
+
+One sample is in flight at a time, so samples arrive in order, which the de-duplication relies on. The gateway uses a clean MQTT session: the broker holds nothing for it while it is down, because a held copy would carry an out-of-date `age_s`. The node keeps the data instead, and likewise discards the MQTT client's own unsent copies before it reconnects.
 
 **Pot pictures.** Each pot may have an ESP32-CAM of its own. It is a separate device, but it publishes under the id of the pot it watches (set in its `secrets.h`), so the picture belongs to that pot.
 
@@ -114,11 +125,11 @@ How it behaves:
 
 - **Version lives in the topic/URL** (`smartflora/v1/…`, `/v1/…`), not in the payload. Adding a field means changing the schema and every side together; a change that breaks old consumers means `v2`.
 - **Closed schemas** (`additionalProperties: false`) to catch typos. Senders must not send fields outside the schema.
-- **Time** is RFC 3339 UTC and always ends in `Z`. A device without a synced clock omits `ts` and the gateway stamps the arrival time.
+- **Time** is RFC 3339 UTC and always ends in `Z`. A device without a synced clock omits `ts` and the gateway stamps the arrival time (for node telemetry, minus `age_s`).
 - **A missing key means the sensor is not installed; `null` means it failed.** A node reports only the sensors it has (at least one) in `readings`. A failed sensor reads `null`, with the sensor and cause listed in `faults`. Never send `0` in its place. Consumers must treat every key as optional. `common.schema.json` `readings` is the single registry of fields and valid ranges.
 - **Units are part of the field name** (`_pct`, `_c`, `_lux`, `_s`), matching the table in [DESIGN.md §4.1](../docs/design/DESIGN.md).
 - **`node_id`** is `node-<12 hex digits of the MAC address>`.
 - **A gateway is the grouping unit.** One gateway is one greenhouse (a group of nodes, one plant, one pump and fan). A node does not know which gateway it belongs to: it belongs to whichever gateway's broker it publishes to, so moving a module means pointing it at another broker. `gateway_id` (`gw-<12 hex digits of the MAC address>`) identifies the group in URLs and in the cloud.
-- **De-duplication:** the gateway drops repeated messages (for example QoS 1 redelivery) by `(node_id, boot, seq)`. `boot` is a boot counter kept in NVS; `seq` increases by 1 per cycle and restarts at 0 after a boot.
+- **De-duplication:** the gateway drops repeated messages (for example QoS 1 redelivery) by `(node_id, boot, seq)`. `boot` is a boot counter kept in NVS; `seq` increases by 1 per cycle and restarts at 0 after a boot. A repeat is answered with `ack` `duplicate`.
 - **A node that dies silently:** `status` is retained and the node registers a Last Will (`{"node_id": …, "state": "offline"}`) when it connects, so the broker announces `offline` for it.
-- **Security (MQTT):** set ACLs so a node can publish only to its own `smartflora/v1/<node_id>/#`.
+- **Security (MQTT):** set ACLs so a node can publish and subscribe only under its own `smartflora/v1/<node_id>/#`.

@@ -2,9 +2,10 @@
 
 Mosquitto broker plus the gateway service. The service reads what the nodes publish
 ([`contracts/node-gateway`](../contracts/node-gateway)), drops duplicates and malformed messages, queues the rest in a
-SQLite outbox and writes it to Firestore. It also reads the water tank wired to the Pi (level and TDS) and switches the
-water pump and fan through a relay board, from the dashboard or by itself, where an [AI model](#ai-advice-gemini) can
-advise auto mode. It watches for problems and [reports them](#alerts-discord-bot) to the dashboard and a Discord channel.
+SQLite outbox, [acknowledges it to the node](#delivery-and-outages) and writes it to Firestore. It also reads the water
+tank wired to the Pi (level and TDS) and switches the water pump and fan through a relay board, from the dashboard or by
+itself, where an [AI model](#ai-advice-gemini) can advise auto mode. It watches for problems and
+[reports them](#alerts-discord-bot) to the dashboard and a Discord channel.
 
 | File | What |
 |---|---|
@@ -20,6 +21,35 @@ advise auto mode. It watches for problems and [reports them](#alerts-discord-bot
 | [`setup-gateway.sh`](setup-gateway.sh), [`smartflora-gateway.service`](smartflora-gateway.service) | Venv, config skeleton, systemd unit |
 | [`config.example.toml`](config.example.toml) | Becomes `/etc/smartflora/gateway.toml` |
 | [`test_gateway.py`](test_gateway.py), [`test_station.py`](test_station.py), [`test_alerts.py`](test_alerts.py), [`test_ai.py`](test_ai.py), [`test_ai_eval.py`](test_ai_eval.py) | `python -m unittest` (needs `paho-mqtt`; the tests of the Gemini client also need `google-genai`) |
+
+## Delivery and outages
+
+| What is down | Where the data waits | Afterwards |
+|---|---|---|
+| Wi-Fi, Mosquitto or this service | In each node's RAM buffer (about an hour) | The node resends in order; each sample carries `age_s`, so it keeps its time |
+| Internet or Firestore | In the SQLite outbox here, on disk | Uploaded in order; a frame's id is its document id, so a retry cannot duplicate it |
+
+- A node's sample is acknowledged (`smartflora/v1/{node_id}/ack`) only after it is committed to the database. If the
+  write fails, no ack goes out and the node sends it again.
+- The MQTT session is clean: the broker holds nothing while the service is down, since the nodes do. A node with
+  firmware older than 0.5.0 does not resend, so it loses the samples it takes while the service is down: update the
+  gateway first, then the nodes straight after.
+- Samples older than 15 s are stored but do not drive the pump and fan.
+- `telemetry_interval_s` applies to when samples were taken, so a delivered backlog has the same spacing as live data.
+- If Firestore refuses a batch as invalid, its frames are written one at a time and only the refused ones are dropped.
+- Node status changes (`online` / `offline`) are not acknowledged. After a restart of this service it gets each node's
+  last one (retained), not the changes in between.
+
+**Packet delivery rate.** Each answered message is logged in the `received` table of the outbox database for 7 days
+(`node_id`, `boot`, `seq`, `age_s`, arrival time `at`, `status`), including the samples that are not uploaded. Per node
+and boot, with the path from `outbox_path` in the config (needs `sudo apt-get install sqlite3`):
+
+```bash
+sqlite3 -header -column /var/lib/smartflora/outbox.db "SELECT node_id, boot, COUNT(DISTINCT seq) AS delivered, MAX(seq) - MIN(seq) + 1 AS taken, ROUND(100.0 * COUNT(DISTINCT seq) / (MAX(seq) - MIN(seq) + 1), 2) AS pct, SUM(status = 'duplicate') AS resent_after_stored, MAX(age_s) AS max_delay_s FROM received GROUP BY node_id, boot"
+```
+
+`seq` counts the node's samples, so a gap is a sample that never arrived. Samples lost before the first or after the
+last one in the log are not counted.
 
 ## Firestore layout
 

@@ -1,0 +1,5 @@
+[
+  { "node_id": "node-a4cf12b07e10", "boot": 7, "seq": 1042, "status": "accepted" },
+  { "node_id": "node-a4cf12b07e10", "boot": 7, "seq": 1042, "status": "duplicate" },
+  { "node_id": "node-8cce4ecc9b3e", "boot": 2, "seq": 15, "status": "rejected" }
+]

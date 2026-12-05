@@ -1,16 +1,24 @@
 # firmware/node — sensor node (ESP32)
 
-PlatformIO project (Arduino framework). Reads the four real sensors in [`src/sensors.h`](src/sensors.h) every 5 s on a [task of their own](#tasks-freertos) and publishes telemetry to the gateway's Mosquitto (`smartflora/v1/{node_id}/telemetry`), printing the same JSON line to serial, matching [`node-telemetry.schema.json`](../../contracts/node-gateway/node-telemetry.schema.json). A sensor that fails reads `null` and is listed in `faults`. It also publishes a retained `online` status on connect, with an `offline` Last Will ([`node-status.schema.json`](../../contracts/node-gateway/node-status.schema.json)); the per-sensor `ok` / `fault` / `absent` comes from the latest reads. `boot` is a counter kept in NVS and increments on every reset.
+PlatformIO project (Arduino framework). Reads the four real sensors in [`src/sensors.h`](src/sensors.h) every 5 s on a [task of their own](#tasks-freertos) and publishes telemetry to the gateway's Mosquitto (`smartflora/v1/{node_id}/telemetry`), [keeping each sample until the gateway acknowledges it](#delivery-ack-retry-store-and-forward) and printing it to serial, matching [`node-telemetry.schema.json`](../../contracts/node-gateway/node-telemetry.schema.json). A sensor that fails reads `null` and is listed in `faults`. It also publishes a retained `online` status on connect, with an `offline` Last Will ([`node-status.schema.json`](../../contracts/node-gateway/node-status.schema.json)); the per-sensor `ok` / `fault` / `absent` comes from the latest reads. `boot` is a counter kept in NVS and increments on every reset.
 
 ## Tasks (FreeRTOS)
 
 | Task | Core / priority | Stack | Work |
 |---|---|---|---|
 | `sampler` ([`sampler.h`](src/sampler.h)) | 1 / 3 | 4096 B | Reads the sensors every `CYCLE_MS`; sleeps during the DS18B20 conversion |
-| `loopTask` (Arduino `loop()`) | 1 / 1 | 8192 B | OTA, MQTT reconnect, builds and publishes the telemetry |
-| `mqttclient` (espMqttClient) | 1 / 2 | 5120 B | Network I/O; publishes the `online` status on connect |
+| `loopTask` (Arduino `loop()`) | 1 / 1 | 8192 B | OTA, MQTT reconnect, the telemetry backlog: builds, sends and resends |
+| `mqttclient` (espMqttClient) | 1 / 2 | 5120 B | Network I/O; on connect subscribes to the acks and publishes the `online` status; queues each ack for `loop()` |
 
-The sampler puts each sample in a one-slot queue (`xQueueOverwrite`); the other two tasks read it with `xQueuePeek`, which needs no lock of its own. A mutex (`sensorLock`) guards the sensors: the sampler holds it for each read, and `loop()` takes it when an OTA transfer starts, so the update waits for a read under way and no new one starts until it fails or the node restarts. The first MQTT connect waits for the first sample, so the `online` status never reports sensors that have not been read yet. Do not call `mqtt.loop()`: the library task already runs it. Serial prints `sampler: N bytes of stack never used` when that low-water mark drops.
+The sampler puts each sample in a one-slot queue (`xQueueOverwrite`); the other two tasks read it with `xQueuePeek`, which needs no lock of its own. A second queue (`acks`) carries the gateway's acks from the MQTT task to `loop()`, so only `loop()` touches the backlog. A mutex (`sensorLock`) guards the sensors: the sampler holds it for each read, and `loop()` takes it when an OTA transfer starts, so the update waits for a read under way and no new one starts until it fails or the node restarts. The first MQTT connect waits for the first sample, so the `online` status never reports sensors that have not been read yet. Do not call `mqtt.loop()`: the library task already runs it. Serial prints `sampler: N bytes of stack never used` when that low-water mark drops.
+
+## Delivery (ack, retry, store and forward)
+
+Every sample goes into a ring buffer in RAM ([`delivery.h`](src/delivery.h)) of 720 samples (`BACKLOG`), one hour at one sample per 5 s. `loop()` sends the oldest one, with `age_s` (how old it is, as the node has no clock), and removes it when the gateway's ack arrives on `smartflora/v1/{node_id}/ack`; the protocol is in [`contracts`](../../contracts/README.md#node-gateway). Without an ack it sends the sample again after 5, 10, 20 and then every 30 s, and at once after a reconnect. So samples taken while Wi-Fi, the broker or the gateway service is down arrive afterwards, in order and with their own times.
+
+- When the buffer is full the oldest sample is dropped. While anything is waiting, serial prints `backlog: N samples not acknowledged, M lost to a full buffer` with each new sample (a passing 2 only means an ack was still on its way).
+- The buffer is in RAM: a restart (power loss, watchdog, a finished OTA update) loses what was not yet delivered.
+- A node needs a gateway that sends acks: update the gateway first, then the nodes. Against an older gateway the node keeps resending its first sample, and none of its later data gets through.
 
 ## Watchdog
 
@@ -44,6 +52,12 @@ pio run -e node -t upload    # flash
 pio device monitor           # serial at 115200
 ```
 
+The buffer logic has tests that run on the computer:
+
+```bash
+c++ -std=c++17 -Wall -Wextra -o /tmp/delivery_test test_host/delivery_test.cpp && /tmp/delivery_test
+```
+
 ## Update over Wi-Fi (OTA)
 
 The node accepts new firmware from a computer on the same network (ArduinoOTA, UDP port 3232), protected by a password. With an empty or missing `OTA_PASSWORD` it does not listen at all.
@@ -71,7 +85,7 @@ The node accepts new firmware from a computer on the same network (ArduinoOTA, U
    pio run -e node_ota -t upload
    ```
 
-3. Sampling and telemetry pause while the image transfers, then the node restarts. Confirm that its status reports the new `fw_version` (and `reset_reason` `software`), on the Pi:
+3. Sampling and telemetry pause while the image transfers, then the node restarts (samples still waiting for an ack are lost). Confirm that its status reports the new `fw_version` (and `reset_reason` `software`), on the Pi:
 
    ```bash
    mosquitto_sub -h localhost -u smartflora -P '<mqtt password>' -t 'smartflora/v1/+/status' -v

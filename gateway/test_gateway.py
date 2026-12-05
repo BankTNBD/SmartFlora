@@ -1,5 +1,6 @@
 import json
 import os
+import sqlite3
 import tempfile
 import threading
 import unittest
@@ -32,6 +33,8 @@ class Base(unittest.TestCase):
         self.clock = 0.0
         self.g.mono = lambda: self.clock
         self.g.now = lambda: datetime(2026, 11, 19, 12, 0, 0, tzinfo=timezone.utc)
+        self.acks = []
+        self.g.publish = lambda topic, payload: self.acks.append((topic, json.loads(payload)))
 
     def tearDown(self):
         self.dir.cleanup()
@@ -115,6 +118,103 @@ class GatewayTest(Base):
         readings = {"soil_moisture_pct": 40, "soil_temp_c": None, "air_temp_c": 1, "air_humidity_pct": 1, "light_lux": 1}
         self.g.handle(TOPIC, telemetry(readings=readings, faults=[{"sensor": "ds18b20", "code": "no_response"}]))
         self.assertEqual(len(self.queued()), 1)
+
+
+class DeliveryTest(Base):
+    """Node-gateway ack/retry and the replay of samples the node buffered."""
+
+    def statuses(self):
+        return [(a["seq"], a["status"]) for _, a in self.acks]
+
+    def received(self):
+        return self.outbox.db.execute("SELECT seq, age_s, status FROM received ORDER BY rowid").fetchall()
+
+    def test_stored_sample_is_acknowledged(self):
+        self.g.handle(TOPIC, telemetry(boot=3, seq=7))
+        ((topic, ack),) = self.acks
+        self.assertEqual(topic, f"smartflora/v1/{NODE}/ack")
+        self.assertEqual(ack, {"node_id": NODE, "boot": 3, "seq": 7, "status": "accepted"})
+
+    def test_ack_goes_out_only_after_the_sample_is_stored(self):
+        stored = []
+        self.g.publish = lambda *_: stored.append((len(self.queued()), self.outbox.is_new(NODE, 1, 0)))
+        self.g.handle(TOPIC, telemetry())
+        self.assertEqual(stored, [(1, False)])
+
+    def test_resent_sample_is_acknowledged_again_but_stored_once(self):
+        self.g.handle(TOPIC, telemetry())
+        self.g.handle(TOPIC, telemetry(age_s=5))
+        self.assertEqual(self.statuses(), [(0, "accepted"), (0, "duplicate")])
+        self.assertEqual(len(self.queued()), 1)
+
+    def test_throttled_sample_is_acknowledged(self):
+        self.g.handle(TOPIC, telemetry(seq=0))
+        self.g.handle(TOPIC, telemetry(seq=1))
+        self.assertEqual(self.statuses(), [(0, "accepted"), (1, "accepted")])
+
+    def test_sample_that_can_never_be_accepted_is_rejected(self):
+        self.g.handle(TOPIC, telemetry(seq=1, readings={}))
+        self.g.handle(TOPIC, telemetry(seq=2, age_s=-1))
+        self.g.handle(TOPIC, telemetry(seq=3, age_s=1.5))
+        self.g.handle(TOPIC, telemetry(seq=4, age_s=gw.MAX_AGE_S + 1))
+        self.assertEqual(self.statuses(), [(1, "rejected"), (2, "rejected"), (3, "rejected"), (4, "rejected")])
+        self.assertEqual(self.queued(), [])
+
+    def test_message_without_a_readable_key_gets_no_ack(self):
+        for raw in (b"not json", b"[]", telemetry(boot=-1), telemetry(seq=2**70)):
+            self.g.handle(TOPIC, raw)
+        self.assertEqual(self.acks, [])
+
+    def test_no_ack_when_storing_fails_and_the_resend_is_kept(self):
+        add = self.outbox.add
+
+        def disk_full(*args, **kwargs):
+            raise sqlite3.OperationalError("database or disk is full")
+
+        self.outbox.add = disk_full
+        with self.assertLogs("gateway", "ERROR"):
+            self.g.handle(TOPIC, telemetry())
+        self.assertEqual(self.acks, [])
+        self.outbox.add = add
+        self.g.handle(TOPIC, telemetry(age_s=5))
+        self.assertEqual(self.statuses(), [(0, "accepted")])
+        self.assertEqual(len(self.queued()), 1)  # the failed attempt did not throttle it
+
+    def test_late_sample_keeps_its_time(self):
+        self.g.handle(TOPIC, telemetry(age_s=600))
+        self.assertEqual(self.queued()[0]["ts"], "2026-11-19T11:50:00.000Z")
+
+    def test_node_ts_wins_over_age(self):
+        self.g.handle(TOPIC, telemetry(ts="2026-11-19T11:00:00Z", age_s=600))
+        self.assertEqual(self.queued()[0]["ts"], "2026-11-19T11:00:00.000Z")
+
+    def test_backlog_is_throttled_by_sample_time(self):
+        for seq in range(13):  # one minute of samples, 5 s apart, delivered at once after 10 minutes
+            self.g.handle(TOPIC, telemetry(seq=seq, age_s=600 - 5 * seq))
+        self.assertEqual([f["ts"][11:19] for f in self.queued()], ["11:50:00", "11:50:30", "11:51:00"])
+        self.assertEqual(len(self.acks), 13)
+
+    def test_old_sample_does_not_drive_the_control_loop(self):
+        self.clock = 1000.0
+        self.g.handle(STATUS_TOPIC, json.dumps({"node_id": NODE, "state": "offline"}))
+        self.g.handle(TOPIC, telemetry(seq=0, age_s=gw.STALE_SAMPLE_S + 1))
+        self.assertEqual(self.g.node_readings(), ({}, {NODE}))
+        self.g.handle(TOPIC, telemetry(seq=1, age_s=10))
+        latest, offline = self.g.node_readings()
+        self.assertEqual(latest[NODE][0], 990.0)
+        self.assertEqual(offline, set())
+
+    def test_delivery_log(self):
+        self.g.handle(TOPIC, telemetry(seq=0, age_s=20))
+        self.g.handle(TOPIC, telemetry(seq=0, age_s=25))
+        self.g.handle(TOPIC, telemetry(seq=1, readings={}))
+        self.assertEqual(self.received(), [(0, 20, "accepted"), (0, 25, "duplicate"), (1, 0, "rejected")])
+
+    def test_old_delivery_log_is_pruned_at_start(self):
+        self.outbox.add(None, received=(NODE, 1, 0, 0, "2000-01-01T00:00:00.000Z", "accepted"))
+        self.outbox.add(None, received=(NODE, 1, 1, 0, gw.iso(datetime.now(timezone.utc)), "accepted"))
+        gw.Outbox(os.path.join(self.dir.name, "outbox.db")).db.close()
+        self.assertEqual(self.received(), [(1, 0, "accepted")])
 
 
 class FakeSink:
@@ -254,10 +354,18 @@ class UploadTest(unittest.TestCase):
         self.assertEqual(self.run_upload(sink), [])
         self.assertEqual(len(sink.written), 1)  # second attempt delivered them
 
-    def test_permanent_failure_drops_frames(self):
-        sink = FakeSink([gw.PermanentError("bad")])
-        self.assertEqual(self.run_upload(sink), [])
-        self.assertEqual(sink.written, [])
+    def test_permanent_failure_drops_only_the_rejected_frame(self):
+        # The batch is rejected, then written frame by frame: "0" succeeds, "1" is rejected, "2" succeeds.
+        sink = FakeSink([gw.PermanentError("bad"), None, gw.PermanentError("bad")])
+        with self.assertLogs("gateway", "ERROR"):
+            self.assertEqual(self.run_upload(sink), [])
+        self.assertEqual([[f["id"] for f in batch] for batch in sink.written], [["0"], ["2"]])
+
+    def test_outage_while_writing_one_by_one_keeps_the_rest(self):
+        sink = FakeSink([gw.PermanentError("bad"), None, RuntimeError("offline")])
+        with self.assertLogs("gateway", "ERROR"):
+            self.assertEqual(self.run_upload(sink), [])
+        self.assertEqual([[f["id"] for f in batch] for batch in sink.written], [["0"], ["1", "2"]])
 
 
 if __name__ == "__main__":

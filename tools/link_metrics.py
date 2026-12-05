@@ -10,10 +10,12 @@ then, at any time:
     python3 link_metrics.py ~/telemetry.log
     python3 link_metrics.py ~/telemetry.log --start 2026-12-06T08:00:00 --end 2026-12-07T08:00:00
 
-A node numbers every sample (`seq`, from 0 after each reset) and counts its resets (`boot`), and it does not send a
-sample again later, so a number missing from the log is a sample that was lost.
+A node numbers every sample (`seq`, from 0 after each reset) and counts its resets (`boot`). Since firmware 0.5.0 it keeps
+a sample until the gateway acknowledges it, so one may arrive late (`age_s` says by how much) or more than once; only the
+first copy counts, and a number missing from the log is a sample that never reached it.
 
   packet delivery   samples logged / samples numbered between the first and the last one logged of each boot
+  delivered late    samples whose first copy was more than --gap seconds old: they waited in the node's buffer
   with restarts     the same, also counting as lost the samples numbered before the first one logged after a reset
   availability      share of the time, from the node's first message to the end of the log, not spent in data gaps
                     (silences longer than --gap seconds, each less the one period that is normally between messages)
@@ -110,6 +112,7 @@ def node_metrics(telemetry, statuses, log_end, period=PERIOD_S, gap=GAP_S):
                  if abs(seconds(time, t)) <= MATCH_S and abs(s.get("uptime_s", -10**9) - p["uptime_s"]) <= MATCH_S]
         reasons.append(match[-1] if match else "unknown")
 
+    late = [p["age_s"] for _, p in first.values() if isinstance(p.get("age_s"), int) and p["age_s"] > gap]
     delivered = len(first)
     expected = len(expected_at)
     return {
@@ -118,6 +121,8 @@ def node_metrics(telemetry, statuses, log_end, period=PERIOD_S, gap=GAP_S):
         "delivered": delivered,
         "expected": expected,
         "duplicates": len(telemetry) - delivered,
+        "late": len(late),
+        "longest_delay_s": max(late, default=0),
         "pdr": 100 * delivered / expected,
         "pdr_with_restarts": 100 * delivered / (expected + before_first),
         "lost_before_first": before_first,
@@ -187,6 +192,7 @@ def report(result, gap=GAP_S, show=10):
                 f"{m['duplicates']} duplicates ignored)",
                 "    per whole hour           " + (spread(m["hourly"], "%") if m["hourly"] else "less than an hour logged"),
                 f"    longest loss             {m['longest_loss']} samples in a row",
+                f"    delivered late           {m['late']} samples over {gap:g} s old, the oldest {m['longest_delay_s']} s",
                 f"    with restarts            {m['pdr_with_restarts']:.2f} %  "
                 f"({m['lost_before_first']} samples lost before the first message after a reset)"]
         if m["availability"] is not None:

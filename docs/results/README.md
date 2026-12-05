@@ -28,11 +28,12 @@
 |---|---|
 | packet delivery | sample ที่อยู่ใน log ÷ sample ที่ node นับ (`seq`) ระหว่างตัวแรกกับตัวสุดท้ายที่ได้รับของแต่ละ boot |
 | per whole hour | อัตราเดียวกันแยกรายชั่วโมง พร้อมค่าเฉลี่ย ต่ำสุด และสูงสุด |
+| delivered late | sample ที่ค้างใน buffer ของ node นานเกิน 15 s ก่อนส่งถึง (store-and-forward, เฟิร์มแวร์ 0.5.0 ขึ้นไป) |
 | with restarts | นับ sample ที่หายก่อนข้อความแรกหลัง reset ว่าสูญหายด้วย |
 | availability | สัดส่วนเวลาที่ไม่อยู่ในช่วงเงียบนานเกิน 15 s |
 | resets, longest run without reset | จาก boot counter, `uptime_s` และ `reset_reason` |
 
-ข้อจำกัด: sample หลังตัวสุดท้ายที่ได้รับก่อน reset หรือก่อนจบ log นับไม่ได้ จึงเห็นเฉพาะใน availability; ถ้า `mosquitto_sub` หรือ broker หยุด จะดูเหมือน sample หาย; ค่านี้คือการส่งจาก node ถึง broker บน gateway ไม่ใช่ถึง dashboard
+ข้อจำกัด: sample หลังตัวสุดท้ายที่ได้รับก่อน reset หรือก่อนจบ log นับไม่ได้ จึงเห็นเฉพาะใน availability; node ส่งซ้ำจนกว่า gateway จะตอบรับ packet delivery จึงหมายถึงส่งถึงในที่สุด (รวมที่มาช้า) และนับสำเนาแรกเท่านั้น; ถ้า `mosquitto_sub` หยุดขณะ gateway ยังทำงาน จะดูเหมือน sample หาย; ค่านี้คือการส่งจาก node ถึง broker บน gateway ไม่ใช่ถึง dashboard
 
 สิ่งที่ควรจดคู่กับผล: วันเวลา ตำแหน่ง node และ router ระยะและสิ่งกีดขวาง และเวอร์ชันเฟิร์มแวร์
 
