@@ -26,6 +26,10 @@ vi.mock("@/lib/farm", async () => {
     events: [], error: null,
   }),
   useCommands: () => [],
+  useControlHistory: () => ({ states: [
+    { ts: new Date(Date.now() - 600_000), mode: "manual", pump: false, fan: false, pumpReason: null },
+    { ts: new Date(Date.now() - 60_000), mode: "manual", pump: false, fan: true, pumpReason: null },
+  ], error: null }),
   useTankHistory: () => ({ samples: [], error: null }),
   useCamera: () => ({ src: "data:image/jpeg;base64,/9j/2Q==", ts }),
   useHistory: () => ({ samples: [{ ts: new Date(Date.now() - 60000), readings: { soil_moisture_pct: 58 } }, { ts, readings: { soil_moisture_pct: 60 } }], error: null }),
@@ -66,6 +70,12 @@ describe("Dashboard smoke render", () => {
     const html = render(<Dashboard user={{ email: "a@b.c", signOut: () => {} }} />);
     for (const text of ["ถังน้ำและอุปกรณ์", "ระดับน้ำในถัง", "ค่า TDS", "415", "ปั๊มน้ำ", "พัดลมระบายอากาศ", "น้ำเหลือน้อย", "ปั๊มถูกปิดเพราะน้ำในถังต่ำ"]) expect(html).toContain(text);
     expect(html.match(/role="switch"/g)).toHaveLength(2);
+  });
+
+  it("shows since when the fan runs, and the numbers under a chart", () => {
+    const html = render(<Dashboard user={{ email: "a@b.c", signOut: () => {} }} initialPotId="node-a" />);
+    for (const text of ["เปิดตั้งแต่", "ประวัติปั๊มและพัดลม"]) expect(html).toContain(text);
+    expect(html.replaceAll("<!-- -->", "")).toContain("ต่ำสุด 58.0 · เฉลี่ย 59.0 · สูงสุด 60.0");
   });
 
   it("links to the plant types page", () => {

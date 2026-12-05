@@ -220,6 +220,21 @@ export function useCommands(gatewayId: string) {
   return commands;
 }
 
+/** The pump and fan's past states, oldest first: one per change, the newest 500. */
+export function useControlHistory(gatewayId: string) {
+  const [state, setState] = useState<{ key: string; states: Control[]; error: FarmError | null }>({ key: "", states: [], error: null });
+  useEffect(
+    () =>
+      onSnapshot(
+        query(collection(db, "gateways", gatewayId, "control_history"), orderBy("ts", "desc"), limit(500)),
+        (snap) => setState({ key: gatewayId, states: snap.docs.flatMap((d) => toControl(d.data()) ?? []).reverse(), error: null }),
+        (e) => setState({ key: gatewayId, states: [], error: toError(e) }),
+      ),
+    [gatewayId],
+  );
+  return state.key === gatewayId ? state : { key: gatewayId, states: [], error: null };
+}
+
 /** A pot's newest picture, from its own ESP32-CAM. */
 export interface PotImage {
   src: string; // data: URL
