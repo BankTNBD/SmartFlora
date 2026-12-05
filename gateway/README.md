@@ -16,9 +16,10 @@ advise auto mode. It watches for problems and [reports them](#alerts-discord-bot
 | [`cloud.py`](cloud.py) | Firestore listeners for the mode, plant settings and commands |
 | [`alerts.py`](alerts.py) | What counts as a problem, the alert history and the Discord bot |
 | [`ai.py`](ai.py) | Asks a Gemini decision model what auto mode should do differently |
+| [`ai_eval.py`](ai_eval.py) | How often that advice matches a person's labels, and how long an answer takes |
 | [`setup-gateway.sh`](setup-gateway.sh), [`smartflora-gateway.service`](smartflora-gateway.service) | Venv, config skeleton, systemd unit |
 | [`config.example.toml`](config.example.toml) | Becomes `/etc/smartflora/gateway.toml` |
-| [`test_gateway.py`](test_gateway.py), [`test_station.py`](test_station.py), [`test_alerts.py`](test_alerts.py), [`test_ai.py`](test_ai.py) | `python -m unittest` (needs `paho-mqtt`; the tests of the Gemini client also need `google-genai`) |
+| [`test_gateway.py`](test_gateway.py), [`test_station.py`](test_station.py), [`test_alerts.py`](test_alerts.py), [`test_ai.py`](test_ai.py), [`test_ai_eval.py`](test_ai_eval.py) | `python -m unittest` (needs `paho-mqtt`; the tests of the Gemini client also need `google-genai`) |
 
 ## Firestore layout
 
@@ -190,6 +191,9 @@ tank level and how long the pump and fan ran, should the greenhouse be watered, 
    must be in auto mode. The first question comes 2 minutes after the start.
 
 To try the loop without sensors or relays, set `driver = "simulate"` under `[hardware]`.
+
+**How good is the advice:** [`ai_eval.py`](ai_eval.py) compares it with labels a person gave to the same readings
+([steps, in Thai](../docs/results/README.md#ความแม่นและเวลาตอบของคำแนะนำ-ai)).
 
 ## Setup on the Pi
 
