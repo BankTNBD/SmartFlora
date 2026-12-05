@@ -3,7 +3,8 @@
 MQTT (node -> gateway, contracts/node-gateway) -> validate -> de-duplicate -> persistent outbox -> Firestore.
 With a [hardware] section in the config it also runs the greenhouse station (station.py): the tank sensors and the pump
 and fan relays wired to the Pi, controlled from the dashboard.
-It watches for problems and reports them to the dashboard and a Discord channel (alerts.py).
+It watches for problems and reports them to the dashboard and a Discord channel (alerts.py), and with [ai] in the
+config an AI model advises the station's auto mode (ai.py).
 The outbox holds uplink frames in the contracts/gateway-cloud/uplink-frame shape. A frame leaves it only after
 Firestore accepted the write, and each frame's id is its Firestore document id, so retries are idempotent.
 """
@@ -356,6 +357,7 @@ def image_forever(gateway, sink, stop):
 
 
 def main(config_path):
+    import ai
     import alerts
 
     with open(config_path, "rb") as f:
@@ -397,7 +399,11 @@ def main(config_path):
 
     stop = threading.Event()
     threading.Thread(target=image_forever, args=(gateway, sink, stop), daemon=True).start()
-    threading.Thread(target=alerts.build(cfg, gateway, station).run, args=(stop,), daemon=True).start()
+    alerter = alerts.build(cfg, gateway, station)
+    threading.Thread(target=alerter.run, args=(stop,), daemon=True).start()
+    advisor = ai.build(cfg, gateway, station, alerter.post)
+    if advisor:
+        threading.Thread(target=advisor.run, args=(stop,), daemon=True).start()
     signal.signal(signal.SIGTERM, lambda *_: stop.set())
     signal.signal(signal.SIGINT, lambda *_: stop.set())
     watches = []

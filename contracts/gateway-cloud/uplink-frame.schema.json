@@ -110,15 +110,22 @@
           "additionalProperties": false,
           "properties": {
             "kind": {
-              "description": "pot_offline: a node went away or stopped reporting. pot_low / pot_high: a pot's metric left its optimal range. pot_sensor: a node's sensor failed. water_low: the tank is low. tds_low / tds_high: the water quality is off. tank_sensor: a tank sensor failed. pump_max_runtime: the pump was stopped for running too long. gateway_started: the gateway service started.",
-              "enum": ["pot_offline", "pot_low", "pot_high", "pot_sensor", "water_low", "tds_low", "tds_high", "tank_sensor", "pump_max_runtime", "gateway_started"]
+              "description": "pot_offline: a node went away or stopped reporting. pot_low / pot_high: a pot's metric left its optimal range. pot_sensor: a node's sensor failed. water_low: the tank is low. tds_low / tds_high: the water quality is off. tank_sensor: a tank sensor failed. pump_max_runtime: the pump was stopped for running too long. gateway_started: the gateway service started. ai_advice: the AI advice that moves auto mode's switching points changed (cleared: back to the normal rules).",
+              "enum": ["pot_offline", "pot_low", "pot_high", "pot_sensor", "water_low", "tds_low", "tds_high", "tank_sensor", "pump_max_runtime", "gateway_started", "ai_advice"]
             },
             "state": { "enum": ["raised", "cleared"] },
             "node_id": { "description": "The pot, for pot_* kinds.", "$ref": "../common/common.schema.json#/$defs/nodeId" },
             "metric": { "description": "For pot_low and pot_high.", "enum": ["soil", "temp", "hum"] },
             "sensor": { "description": "For pot_sensor and tank_sensor.", "enum": ["soil", "ds18b20", "dht22", "bh1750", "ultrasonic", "tds"] },
             "value": { "description": "The reading when the event was reported.", "type": "number" },
-            "limit": { "description": "The bound it is compared with.", "type": "number" }
+            "limit": { "description": "The bound it is compared with.", "type": "number" },
+            "watering": { "description": "For ai_advice.", "enum": ["less", "same", "more"] },
+            "ventilation": { "description": "For ai_advice.", "enum": ["less", "same", "more"] },
+            "watering_confidence": { "description": "For ai_advice: the model's confidence in its answer; absent when the advice ran out.", "type": "number", "minimum": 0, "maximum": 1 },
+            "ventilation_confidence": { "type": "number", "minimum": 0, "maximum": 1 }
+          },
+          "if": { "properties": { "kind": { "const": "ai_advice" } } },
+          "then": { "required": ["watering", "ventilation"]
           }
         }
       }

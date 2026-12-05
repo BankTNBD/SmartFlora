@@ -3,8 +3,8 @@
 Mosquitto broker plus the gateway service. The service reads what the nodes publish
 ([`contracts/node-gateway`](../contracts/node-gateway)), drops duplicates and malformed messages, queues the rest in a
 SQLite outbox and writes it to Firestore. It also reads the water tank wired to the Pi (level and TDS) and switches the
-water pump and fan through a relay board, from the dashboard or by itself. It watches for problems and
-[reports them](#alerts-discord-bot) to the dashboard and a Discord channel.
+water pump and fan through a relay board, from the dashboard or by itself, where an [AI model](#ai-advice-gemini) can
+advise auto mode. It watches for problems and [reports them](#alerts-discord-bot) to the dashboard and a Discord channel.
 
 | File | What |
 |---|---|
@@ -15,9 +15,10 @@ water pump and fan through a relay board, from the dashboard or by itself. It wa
 | [`hardware.py`](hardware.py) | Ultrasonic sensor, TDS through an ADS1115, relays; or a simulation of them |
 | [`cloud.py`](cloud.py) | Firestore listeners for the mode, plant settings and commands |
 | [`alerts.py`](alerts.py) | What counts as a problem, the alert history and the Discord bot |
+| [`ai.py`](ai.py) | Asks a Gemini decision model what auto mode should do differently |
 | [`setup-gateway.sh`](setup-gateway.sh), [`smartflora-gateway.service`](smartflora-gateway.service) | Venv, config skeleton, systemd unit |
 | [`config.example.toml`](config.example.toml) | Becomes `/etc/smartflora/gateway.toml` |
-| [`test_gateway.py`](test_gateway.py), [`test_station.py`](test_station.py), [`test_alerts.py`](test_alerts.py) | `python -m unittest` (needs `paho-mqtt`) |
+| [`test_gateway.py`](test_gateway.py), [`test_station.py`](test_station.py), [`test_alerts.py`](test_alerts.py), [`test_ai.py`](test_ai.py) | `python -m unittest` (needs `paho-mqtt`; the tests of the Gemini client also need `google-genai`) |
 
 ## Firestore layout
 
@@ -29,7 +30,7 @@ to it. `gateway_id` is `gw-` plus the 12 hex digits of the Pi's MAC address, set
 | `gateways/{gateway_id}` | `tank` (latest `ts`, `readings`, `faults`) and `control` (`ts`, `mode`, `pump`, `fan`, and `pump_reason` when the pump was forced off). `name`, `layout`, `positions` and `control_config` belong to the dashboard |
 | `gateways/{gateway_id}/tank_readings/{frame_id}` | One document per uploaded tank sample, for the history charts |
 | `gateways/{gateway_id}/control_history/{frame_id}` | Every change of mode, pump or fan (`ts`, `mode`, `pump`, `fan`, `pump_reason`) |
-| `gateways/{gateway_id}/alerts/{frame_id}` | Every alert (`ts`, `kind`, `state` `raised`/`cleared`, and `node_id`, `metric`, `sensor`, `value`, `limit` where they apply) |
+| `gateways/{gateway_id}/alerts/{frame_id}` | Every alert (`ts`, `kind`, `state` `raised`/`cleared`, and `node_id`, `metric`, `sensor`, `value`, `limit` where they apply; `watering`, `ventilation` and their confidences for `ai_advice`) |
 | `gateways/{gateway_id}/commands/{command_id}` | Written by the dashboard (`actuator`, `state`, `ts`, `ttl_s`); the gateway adds `result` (`ts`, `status`, `error_code`) |
 | `gateways/{gateway_id}/nodes/{node_id}` | One document per node (one pot): `latest` (`ts`, `node_id`, `readings`, `faults`; replaced whole each time) and `status` (`state`, `ts`). Its `config` (name, plant, optimal ranges) belongs to the dashboard |
 | `gateways/{gateway_id}/nodes/{node_id}/camera/latest` | The pot's newest picture from its ESP32-CAM: `ts`, `node_id`, `jpeg` (bytes, replaced each time; written directly, not through the outbox) |
@@ -137,6 +138,58 @@ database (up to 50, for a day) and are sent in order afterwards.
 
 The thresholds are in the `[alerts]` section of [`config.example.toml`](config.example.toml). The bot only posts; it does
 not read messages or take commands.
+
+## AI advice (Gemini)
+
+In auto mode [`ai.py`](ai.py) asks a Gemini decision model ([Decisions API](https://aistudio.google.com/docs/decisions-api),
+`gemini-decision-1`) every `interval_s` (30 min): given the last hour of readings, each pot's plant and optimal ranges, the
+tank level and how long the pump and fan ran, should the greenhouse be watered, and ventilated, **less**, **the same** or
+**more** than usual? The answers move the switching points of auto mode:
+
+| Switching point | less | same (normal) | more |
+|---|---|---|---|
+| Pump on when soil moisture is below | lower bound | lower bound + 5 | lower bound + 10, at most the middle of the range |
+| Fan on when temperature is above | upper bound | upper bound − 1 | upper bound − 3 |
+| Fan on when air humidity is above | upper bound | upper bound − 3 | upper bound − 8 |
+
+- The model never switches a relay. The tank minimum, the longest pump run and the rest between pulses apply as always.
+- An answer with a confidence below `min_confidence` (0.6) counts as "same". Advice lasts two intervals: if the internet
+  or the model is gone, auto mode returns to its normal rules by itself.
+- Every question, answer, latency and switching point is appended to `/var/lib/smartflora/ai_decisions.jsonl`. A change of
+  advice is also reported like an alert: dashboard history and Discord.
+- Sent to Google: sensor values, plant types and ranges, no names. On the API's free tier Google may use what is sent to
+  improve its products.
+
+**Set up** (once):
+
+1. Create an API key at [aistudio.google.com/api-keys](https://aistudio.google.com/api-keys).
+2. On the Pi, save it as one line `GEMINI_API_KEY=...` in `/etc/smartflora/ai.env` (never in git or chat):
+
+   ```bash
+   install -m 600 /dev/null /etc/smartflora/ai.env && nano /etc/smartflora/ai.env
+   ```
+
+3. Add to `/etc/smartflora/gateway.toml`:
+
+   ```toml
+   [ai]
+   interval_s = 1800   # 120 for a demonstration
+   ```
+
+4. From the `gateway` folder: install the library and the new service file, then check the key with made-up readings:
+
+   ```bash
+   ./setup-gateway.sh
+   ```
+
+   ```bash
+   set -a && . /etc/smartflora/ai.env && set +a && .venv/bin/python ai.py
+   ```
+
+5. `sudo systemctl restart smartflora-gateway`; the log says `AI advice: gemini-decision-1 every 1800 s`. The dashboard
+   must be in auto mode. The first question comes 2 minutes after the start.
+
+To try the loop without sensors or relays, set `driver = "simulate"` under `[hardware]`.
 
 ## Setup on the Pi
 

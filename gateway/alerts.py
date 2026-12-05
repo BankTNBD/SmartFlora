@@ -9,6 +9,7 @@ Send a test message:  python alerts.py /etc/smartflora/gateway.toml
 """
 import json
 import logging
+import queue
 import sys
 import time
 import tomllib
@@ -25,6 +26,7 @@ CHECK_S = 5
 SENSORS = {"soil_moisture_pct": "soil", "soil_temp_c": "ds18b20", "air_temp_c": "dht22", "air_humidity_pct": "dht22",
            "light_lux": "bh1750"}
 METRICS = {"soil": ("ความชื้นดิน", "%"), "temp": ("อุณหภูมิอากาศ", "°C"), "hum": ("ความชื้นอากาศ", "%")}
+ADVICE = {"less": "น้อยกว่าปกติ", "same": "ตามปกติ", "more": "มากกว่าปกติ"}
 SENSOR_NAMES = {"soil": "เซนเซอร์ความชื้นดิน", "ds18b20": "DS18B20 (อุณหภูมิดิน)", "dht22": "DHT22 (อากาศ)",
                 "bh1750": "BH1750 (แสง)", "ultrasonic": "อัลตราโซนิก (ระดับน้ำ)", "tds": "TDS (คุณภาพน้ำ)"}
 DEFAULTS = {"hold_s": 60, "repeat_s": 1800, "metrics": ["soil", "temp"], "low_water_pct": 20, "tds_min_ppm": 0,
@@ -157,6 +159,14 @@ def describe(event, pots):
         who = (pots.get(node) or {}).get("name") or f"กระถาง {node[-4:].upper()}"
     if kind == "gateway_started":
         return "🔵 gateway เริ่มทำงาน"
+    if kind == "ai_advice":
+        if not raised:
+            return "🤖 AI: กลับไปใช้เกณฑ์รดน้ำและระบายอากาศตามปกติ"
+        parts = []
+        for field, name in (("watering", "รดน้ำ"), ("ventilation", "ระบายอากาศ")):
+            sure = event.get(field + "_confidence")
+            parts.append(name + ADVICE[event[field]] + ("" if sure is None else f" (มั่นใจ {sure:.0%})"))
+        return "🤖 AI แนะนำ: " + " · ".join(parts)
     if kind == "pot_offline":
         return f"🔴 {who}: ขาดการติดต่อ" if raised else f"✅ {who}: กลับมาออนไลน์"
     if kind in ("pot_sensor", "tank_sensor"):
@@ -285,6 +295,7 @@ class Alerter:
         self.title = title
         self.tracker = Tracker(gateway.outbox, self.cfg["hold_s"], self.cfg["repeat_s"])
         self.started = gateway.mono()
+        self.posted = queue.SimpleQueue()  # events other threads want reported
 
     def step(self):
         """Find what changed, queue it for the dashboard and Discord, and send what is waiting."""
@@ -298,9 +309,16 @@ class Alerter:
             conditions += tank_conditions(s["tank"], s["control"], mono, self.cfg)
         else:
             conditions += node_conditions(latest, offline, {}, {}, mono, self.started, self.cfg, ranges=False)
-        self.report(self.tracker.update(conditions, mono, wall), pots)
+        events = self.tracker.update(conditions, mono, wall)
+        while not self.posted.empty():
+            events.append(self.posted.get())
+        self.report(events, pots)
         if self.discord:
             self.discord.send()
+
+    def post(self, event):
+        """Report an event at the next step. Safe from any thread (the Discord queue is only touched by this one's)."""
+        self.posted.put(event)
 
     def announce_start(self):
         """Says the service started (after a power cut, say), at most once in repeat_s so a restart loop stays quiet."""

@@ -126,7 +126,7 @@ Greenhouse health: 0 abnormal values = normal (green) · 1 value = yellow · 2 o
 
 ### 4.2 Control modes
 
-- **Auto (default):** pump turns on when soil moisture < lower bound + 5 · fan turns on when temperature > upper bound − 1 or air humidity > upper bound − 3 · pump/fan buttons are disabled
+- **Auto (default):** pump turns on when soil moisture < lower bound + 5 · fan turns on when temperature > upper bound − 1 or air humidity > upper bound − 3 · pump/fan buttons are disabled. An AI model may move these points for a limited time ([`gateway/README.md`](../../gateway/README.md#ai-advice-gemini))
 - **Manual:** the user toggles the pump/fan directly
 
 ### 4.3 Alerts

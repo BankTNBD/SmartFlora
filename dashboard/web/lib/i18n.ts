@@ -56,6 +56,7 @@ const th = {
   ev_pot_offline: "ขาดการติดต่อ", ev_pot_offline_end: "กลับมาออนไลน์", ev_pot_low: "{m}ต่ำ", ev_pot_low_end: "{m}กลับมาอยู่ในช่วง", ev_pot_high: "{m}สูง", ev_pot_high_end: "{m}กลับมาอยู่ในช่วง",
   ev_pot_sensor: "{s} ใช้งานไม่ได้", ev_pot_sensor_end: "{s} กลับมาใช้งานได้", ev_tank_sensor: "{s} ใช้งานไม่ได้", ev_tank_sensor_end: "{s} กลับมาใช้งานได้",
   ev_water_low: "น้ำในถังเหลือน้อย", ev_water_low_end: "ระดับน้ำกลับมาปกติ", ev_tds_low: "ค่า TDS ต่ำผิดปกติ", ev_tds_low_end: "ค่า TDS กลับมาปกติ", ev_tds_high: "ค่า TDS สูงผิดปกติ", ev_tds_high_end: "ค่า TDS กลับมาปกติ",
+  ev_ai_advice: "AI แนะนำ: รดน้ำ{w} · ระบายอากาศ{f}", ev_ai_advice_end: "AI: กลับไปใช้เกณฑ์รดน้ำและระบายอากาศตามปกติ", adv_less: "น้อยกว่าปกติ", adv_same: "ตามปกติ", adv_more: "มากกว่าปกติ", adv_sure: "(มั่นใจ {p}%)",
   ev_pump_max_runtime: "ปั๊มถูกหยุดเพราะทำงานนานเกินกำหนด", ev_gateway_started: "gateway เริ่มทำงาน", ev_value: "{v} {u} (เกณฑ์ {l} {u})",
   no_access_title: "บัญชีนี้ไม่ได้รับอนุญาต", no_access_desc: "บัญชี {email} ไม่อยู่ในรายชื่อผู้ใช้ที่อนุญาต โปรดติดต่อผู้ดูแลระบบเพื่อขอสิทธิ์ หรือออกจากระบบแล้วใช้บัญชีอื่น",
 };
@@ -116,6 +117,7 @@ const en: typeof th = {
   ev_pot_offline: "lost contact", ev_pot_offline_end: "back online", ev_pot_low: "{m} low", ev_pot_low_end: "{m} back in range", ev_pot_high: "{m} high", ev_pot_high_end: "{m} back in range",
   ev_pot_sensor: "{s} failed", ev_pot_sensor_end: "{s} working again", ev_tank_sensor: "{s} failed", ev_tank_sensor_end: "{s} working again",
   ev_water_low: "Tank water is low", ev_water_low_end: "Water level back to normal", ev_tds_low: "TDS unusually low", ev_tds_low_end: "TDS back to normal", ev_tds_high: "TDS unusually high", ev_tds_high_end: "TDS back to normal",
+  ev_ai_advice: "AI advice: water {w} · ventilate {f}", ev_ai_advice_end: "AI: back to the normal watering and ventilation rules", adv_less: "less than usual", adv_same: "as usual", adv_more: "more than usual", adv_sure: "({p}% sure)",
   ev_pump_max_runtime: "The pump was stopped for running too long", ev_gateway_started: "Gateway started", ev_value: "{v} {u} (limit {l} {u})",
   no_access_title: "This account is not allowed", no_access_desc: "{email} is not on the list of allowed users. Ask an administrator for access, or sign out and use another account.",
 };

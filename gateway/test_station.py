@@ -260,6 +260,67 @@ class AutoTest(unittest.TestCase):
         self.assertFalse(self.c.relays.state["fan"])
 
 
+class AdviceTest(unittest.TestCase):
+    def setUp(self):
+        self.clock = Clock()
+        self.c = controller(self.clock, default_mode="auto")
+
+    def pumps_at(self, soil, advice, low=55, high=75):
+        c = controller(self.clock, default_mode="auto")
+        c.advise(advice, "same", 600)
+        c.tick(Climate(soil=soil, soil_low=low, soil_high=high))
+        return c.relays.state["pump"]
+
+    def test_watering_advice_moves_the_pump_threshold(self):
+        self.assertEqual([self.pumps_at(57, a) for a in ("less", "same", "more")], [False, True, True])
+        self.assertEqual([self.pumps_at(63, a) for a in ("less", "same", "more")], [False, False, True])
+        self.assertTrue(self.pumps_at(54, "less"))  # below the optimal range it still waters
+
+    def test_more_water_never_aims_above_the_middle_of_a_narrow_range(self):
+        self.assertFalse(self.pumps_at(62, "more", low=55, high=67))  # middle: 61
+        self.assertTrue(self.pumps_at(60.5, "more", low=55, high=67))
+        self.assertTrue(self.pumps_at(59.5, "more", low=55, high=57))  # a range narrower than the normal margin
+
+    def test_ventilation_advice_moves_the_fan_thresholds(self):
+        warm = Climate(temp=27.5, temp_high=30, hum=60, hum_high=75)
+        self.c.tick(warm)
+        self.assertFalse(self.c.relays.state["fan"])
+        self.c.advise("same", "more", 600)
+        self.c.tick(warm)
+        self.assertTrue(self.c.relays.state["fan"])
+        self.c.set_mode("manual")
+        self.c.set_mode("auto")
+        self.c.advise("same", "less", 600)
+        self.c.tick(Climate(temp=29.8, temp_high=30, hum=74, hum_high=75))
+        self.assertFalse(self.c.relays.state["fan"])
+
+    def test_advice_runs_out(self):
+        self.c.advise("more", "less", 100)
+        self.assertEqual(self.c.advice(), {"pump": "more", "fan": "less"})
+        self.clock.t += 100
+        self.assertEqual(self.c.advice(), {"pump": "same", "fan": "same"})
+        self.c.set_level(50)
+        self.c.tick(Climate(soil=63, soil_low=55, soil_high=75))
+        self.assertFalse(self.c.relays.state["pump"])
+
+    def test_safety_rules_outrank_the_advice(self):
+        self.c.advise("more", "same", 10_000)
+        self.c.set_level(5)
+        self.c.tick(DRY)
+        self.assertFalse(self.c.relays.state["pump"])
+        self.assertEqual(self.c.snapshot()["pump_reason"], "low_water")
+
+    def test_advice_does_not_switch_anything_in_manual_mode(self):
+        c = controller(self.clock)
+        c.advise("more", "more", 600)
+        c.tick(Climate(soil=10, soil_low=55, temp=40, temp_high=30))
+        self.assertEqual(c.relays.state, {"pump": False, "fan": False})
+
+    def test_unknown_advice_is_refused(self):
+        with self.assertRaises(ValueError):
+            self.c.advise("lots", "same", 60)
+
+
 class ClimateTest(unittest.TestCase):
     def test_pot_range_prefers_own_then_saved_type_then_builtin(self):
         types = {"Basil": {"ranges": {"soil": [10, 20]}}, "mint": {"ranges": {"soil": [30, 40]}}}
@@ -275,7 +336,7 @@ class ClimateTest(unittest.TestCase):
         latest = {"a": (100, r(40)), "b": (100, r(60)), "old": (-100, r(0)), "gone": (100, r(0)), "hidden": (100, r(0))}
         pots = {"b": {"plant": "Lettuce"}, "hidden": {"archived": True}}
         c = climate(latest, {"gone"}, pots, {}, now=110)
-        self.assertEqual((c.soil, c.soil_low), (50, 57.5))  # (40+60)/2 and (55+60)/2
+        self.assertEqual((c.soil, c.soil_low, c.soil_high), (50, 57.5, 77.5))  # (40+60)/2, (55+60)/2, (75+80)/2
         self.assertIsNone(c.temp)
 
 

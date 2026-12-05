@@ -51,6 +51,13 @@ telemetry_interval_s = 30
 # 60 s is 1,440 writes/day per camera.
 image_interval_s = 60
 
+# AI advice for auto mode (ai.py): remove the # signs to turn it on. The Gemini API key does not go here but in
+# /etc/smartflora/ai.env as GEMINI_API_KEY=... (README). Needs [hardware].
+#[ai]
+#model = "gemini-decision-1"
+#interval_s = 1800 # how often the model is asked (at least 60); its advice lasts two intervals
+#min_confidence = 0.6 # a less sure answer counts as "same", the normal rules
+
 # What counts as a problem. Alerts go to the dashboard's history and, with [discord] below, to a Discord channel. All of
 # these are the defaults, so the section can be left out.
 [alerts]

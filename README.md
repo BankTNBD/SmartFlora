@@ -19,7 +19,7 @@ flowchart LR
     GW["Gateway (Raspberry Pi 4)<br/>Control logic + MQTT"]
     ACT["Pump + Fan<br/>Actuators"]
     CLOUD["Cloud (Firebase)<br/>Data Process and Storage"]
-    AI["AI (Cloud API)<br/>Image Processing and Analysis"]
+    AI["AI (Cloud API)<br/>Gemini decision model"]
 
     subgraph UI["User Interface"]
         DASH["Dashboard<br/>Website, real-time"]
@@ -37,7 +37,7 @@ flowchart LR
     GW --> ACT
 
     GW <-- "HTTP + WebSocket" --> CLOUD
-    AI <--> CLOUD
+    GW <-- "HTTPS: readings / advice" --> AI
     CLOUD <-- "HTTP + WebSocket" --> DASH
     GW -- "HTTPS" --> DISCORD
 ```

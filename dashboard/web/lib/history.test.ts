@@ -44,6 +44,13 @@ describe("alerts", () => {
     const end = toAlert("2", { ...raw, state: "cleared" })!;
     expect([alertKey(end), alertStatus(end)]).toEqual(["ev_pot_low_end", "ok"]);
   });
+  it("reads the AI's advice", () => {
+    const advice = { ts: at(0), kind: "ai_advice", state: "raised", watering: "more", ventilation: "same", watering_confidence: 0.82 };
+    const a = toAlert("1", advice)!;
+    expect(a).toMatchObject({ watering: { advice: "more", confidence: 0.82 }, ventilation: { advice: "same", confidence: null } });
+    expect([alertKey(a), alertStatus(a)]).toEqual(["ev_ai_advice", "off"]);
+    expect(toAlert("2", { ...advice, ventilation: "lots" })).toBeNull();
+  });
   it("skips what it cannot read", () => {
     for (const bad of [{ ...raw, kind: "fire" }, { ...raw, state: "?" }, { ...raw, node_id: undefined }, { ...raw, metric: "co2" }, { ts: at(0), kind: "tank_sensor", state: "raised" }])
       expect(toAlert("x", bad)).toBeNull();

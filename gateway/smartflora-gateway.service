@@ -8,6 +8,8 @@ User=@USER@
 WorkingDirectory=@DIR@
 ExecStart=@DIR@/.venv/bin/python @DIR@/gateway.py /etc/smartflora/gateway.toml
 StateDirectory=smartflora
+# The Gemini API key for ai.py (GEMINI_API_KEY=...); the leading "-" lets the service start without the file
+EnvironmentFile=-/etc/smartflora/ai.env
 Restart=always
 RestartSec=5
 

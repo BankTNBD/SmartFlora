@@ -68,8 +68,14 @@ export function durationParts(ms: number): { key: "dur_s" | "dur_m" | "dur_h"; p
   return { key: "dur_h", params: { h: Math.floor(total / 3600), m: Math.floor((total % 3600) / 60) } };
 }
 
-export const ALERT_KINDS = ["pot_offline", "pot_low", "pot_high", "pot_sensor", "water_low", "tds_low", "tds_high", "tank_sensor", "pump_max_runtime", "gateway_started"] as const;
+export const ALERT_KINDS = ["pot_offline", "pot_low", "pot_high", "pot_sensor", "water_low", "tds_low", "tds_high", "tank_sensor", "pump_max_runtime", "gateway_started", "ai_advice"] as const;
 export type AlertKind = (typeof ALERT_KINDS)[number];
+export type Advice = "less" | "same" | "more";
+/** The AI's advice on watering or ventilation; `confidence` (0..1) is null when the advice just ran out. */
+export interface Advised {
+  advice: Advice;
+  confidence: number | null;
+}
 
 /** One event the gateway reported (contracts/gateway-cloud/uplink-frame `alert`). */
 export interface AlertEntry {
@@ -82,6 +88,8 @@ export interface AlertEntry {
   sensor: string | null;
   value: number | null;
   limit: number | null;
+  watering: Advised | null; // both set for ai_advice only
+  ventilation: Advised | null;
 }
 
 export function toAlert(id: string, raw: unknown): AlertEntry | null {
@@ -95,14 +103,18 @@ export function toAlert(id: string, raw: unknown): AlertEntry | null {
   if (kind.startsWith("pot_") && !text(d.node_id)) return null;
   if ((kind === "pot_low" || kind === "pot_high") && !metric) return null;
   if (kind.endsWith("_sensor") && !text(d.sensor)) return null;
-  return { id, ts, kind, raised: d.state === "raised", nodeId: text(d.node_id), metric, sensor: text(d.sensor), value: num(d.value), limit: num(d.limit) };
+  const advised = (v: unknown, sure: unknown): Advised | null => (v === "less" || v === "same" || v === "more" ? { advice: v, confidence: num(sure) } : null);
+  const watering = kind === "ai_advice" ? advised(d.watering, d.watering_confidence) : null;
+  const ventilation = kind === "ai_advice" ? advised(d.ventilation, d.ventilation_confidence) : null;
+  if (kind === "ai_advice" && (!watering || !ventilation)) return null;
+  return { id, ts, kind, raised: d.state === "raised", nodeId: text(d.node_id), metric, sensor: text(d.sensor), value: num(d.value), limit: num(d.limit), watering, ventilation };
 }
 
 export const alertKey = (a: AlertEntry) => `ev_${a.kind}${a.raised ? "" : "_end"}`;
 
 export type AlertStatus = "ok" | "warn" | "bad" | "off";
 export const alertStatus = (a: AlertEntry): AlertStatus =>
-  !a.raised ? "ok" : a.kind === "gateway_started" ? "off" : a.kind === "pot_low" || a.kind === "pot_high" || a.kind === "tds_low" || a.kind === "tds_high" || a.kind === "pump_max_runtime" ? "warn" : "bad";
+  !a.raised ? "ok" : a.kind === "gateway_started" || a.kind === "ai_advice" ? "off" : a.kind === "pot_low" || a.kind === "pot_high" || a.kind === "tds_low" || a.kind === "tds_high" || a.kind === "pump_max_runtime" ? "warn" : "bad";
 
 export interface Point {
   ts: Date;
