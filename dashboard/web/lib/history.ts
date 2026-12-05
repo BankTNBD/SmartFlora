@@ -68,7 +68,7 @@ export function durationParts(ms: number): { key: "dur_s" | "dur_m" | "dur_h"; p
   return { key: "dur_h", params: { h: Math.floor(total / 3600), m: Math.floor((total % 3600) / 60) } };
 }
 
-export const ALERT_KINDS = ["pot_offline", "pot_low", "pot_high", "pot_sensor", "water_low", "tds_low", "tds_high", "tank_sensor", "pump_max_runtime", "gateway_started", "ai_advice"] as const;
+export const ALERT_KINDS = ["pot_offline", "pot_low", "pot_high", "pot_sensor", "water_low", "tds_low", "tds_high", "tank_sensor", "pump_max_runtime", "gateway_started", "ai_advice", "emergency_stop"] as const;
 export type AlertKind = (typeof ALERT_KINDS)[number];
 export type Advice = "less" | "same" | "more";
 /** The AI's advice on watering or ventilation; `confidence` (0..1) is null when the advice just ran out. */

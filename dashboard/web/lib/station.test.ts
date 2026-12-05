@@ -24,6 +24,7 @@ describe("control state", () => {
   it("rejects an unknown mode and ignores an unknown reason", () => {
     expect(toControl({ ts: at(NOW), mode: "turbo", pump: "on", fan: "on" })).toBeNull();
     expect(toControl({ ts: at(NOW), mode: "manual", pump: "on", fan: "off", pump_reason: "??" })?.pumpReason).toBeNull();
+    expect(toControl({ ts: at(NOW), mode: "auto", pump: "off", fan: "off", pump_reason: "emergency_stop" })?.pumpReason).toBe("emergency_stop");
   });
 });
 

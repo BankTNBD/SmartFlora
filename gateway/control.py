@@ -7,7 +7,8 @@ Two modes (contracts/common/common.schema.json `mode`):
           the average humidity above the upper bound - 3. In auto mode the AI (ai.py) may advise watering or ventilating
           less or more than that, which moves those switching points for a limited time (switch_points)
 
-Safety rules, in both modes: the pump never runs while the tank is below the minimum level (or its level is unknown),
+Safety rules, in both modes: while a node reports the emergency stop, pump and fan are off and stay off; the pump never
+runs while the tank is below the minimum level (or its level is unknown, or a node's float switch reports low water),
 and never longer than pump_max_on_s at a time. AI advice changes none of them, and it never switches a relay itself.
 """
 import logging
@@ -122,6 +123,7 @@ class Controller:
         self.on = {a: False for a in ACTUATORS}
         self.pump_reason = None  # why the pump was last forced off or refused: "low_water" | "max_runtime"
         self.level, self.level_at = None, 0.0
+        self.estop = self.float_low = False  # from the nodes' switches (set_safety)
         self.pump_since = 0.0
         self.rest_until = float("-inf")
         self.fan_changed = float("-inf")
@@ -147,7 +149,19 @@ class Controller:
         with self.lock:
             return dict(self.advised if self.mono() < self.advised_until else NO_ADVICE)
 
+    def set_safety(self, estop, water_low):
+        """The emergency stop and float switch as the nodes report them. Acts at once, without waiting for tick()."""
+        with self.lock:
+            self.estop, self.float_low = estop, water_low
+            if estop:
+                for a in ACTUATORS:
+                    self._switch(a, False)
+            elif water_low and self.on["pump"] and self._switch("pump", False):
+                self.pump_reason = "low_water"
+
     def water_ok(self):
+        if self.float_low:
+            return False
         if not self.require_level:
             return True
         return self.level is not None and self.mono() - self.level_at <= LEVEL_STALE_S and self.level >= self.min_level
@@ -155,8 +169,9 @@ class Controller:
     def snapshot(self):
         with self.lock:
             state = {"mode": self.mode, **{a: "on" if self.on[a] else "off" for a in ACTUATORS}}
-            if self.pump_reason:
-                state["pump_reason"] = self.pump_reason
+            reason = "emergency_stop" if self.estop else "low_water" if self.float_low else self.pump_reason
+            if reason:
+                state["pump_reason"] = reason
             return state
 
     def _switch(self, actuator, on):
@@ -196,6 +211,8 @@ class Controller:
                 return "expired"
             if self.mode != "manual":
                 return "not_manual_mode"
+            if on and self.estop:
+                return "emergency_stop"
             if actuator == "pump" and on and not self.water_ok():
                 self.pump_reason = "low_water"
                 return "low_water"
@@ -205,6 +222,10 @@ class Controller:
         """Apply the safety rules and, in auto mode, the control rules. Call about once a second."""
         with self.lock:
             now = self.mono()
+            if self.estop:
+                for a in ACTUATORS:  # again, should a relay have failed to switch off
+                    self._switch(a, False)
+                return
             if self.on["pump"]:
                 if not self.water_ok():
                     if self._switch("pump", False):

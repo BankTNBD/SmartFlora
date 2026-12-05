@@ -16,6 +16,8 @@ contracts/
     node-ack.example.json
     node-status.schema.json
     node-status.example.json
+    node-safety.schema.json
+    node-safety.example.json
   gateway-cloud/                  - Gateway ↔ Cloud (HTTP + WebSocket)
     uplink-frame.{schema,example}.json
     downlink-frame.{schema,example}.json
@@ -48,6 +50,7 @@ Transport is MQTT through Mosquitto on the gateway. These topics use QoS 1.
 | `smartflora/v1/{node_id}/telemetry` | no | [`node-telemetry`](node-gateway/node-telemetry.schema.json) | every sampling cycle, and again until acknowledged |
 | `smartflora/v1/{node_id}/ack` (gateway → node) | no | [`node-ack`](node-gateway/node-ack.schema.json) | the gateway is done with a sample |
 | `smartflora/v1/{node_id}/status` | yes | [`node-status`](node-gateway/node-status.schema.json) | on connect (`online`), and as the Last Will (`offline`) when the node drops |
+| `smartflora/v1/{node_id}/safety` | yes | [`node-safety`](node-gateway/node-safety.schema.json) | the emergency stop or float switch changed, and on connect |
 
 **Delivery of telemetry.** The MQTT acknowledgement (PUBACK) only says that the broker has the message, which it also says while the gateway service is down. So the gateway answers each sample itself, after storing it:
 
@@ -101,7 +104,7 @@ Everything the gateway says goes up through HTTP (one reliable path); the WebSoc
 | `tank_telemetry` | Tank water level and TDS, from the sensors wired to the gateway. |
 | `node_status` | A node went `online` / `offline`. |
 | `control_state` | Mode, pump and fan of this gateway. Latest `ts` wins; every one is also kept as history. |
-| `alert` | A problem began or ended, the gateway started, or the AI advice changed (`ai_advice`). The gateway posts the same events to Discord itself. |
+| `alert` | A problem began or ended, the emergency stop was pressed or released (`emergency_stop`), the gateway started, or the AI advice changed (`ai_advice`). The gateway posts the same events to Discord itself. |
 | `result` | Answer to a downlink frame: `applied`, or `rejected` with an `error_code`. |
 
 **Downlink frames** ([`downlink-frame`](gateway-cloud/downlink-frame.schema.json)):

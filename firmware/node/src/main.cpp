@@ -3,9 +3,11 @@
 //   smartflora/v1/{node_id}/telemetry  QoS 1, not retained, every CYCLE_MS, and again until acknowledged
 //   smartflora/v1/{node_id}/ack        subscribed: the gateway is done with a sample
 //   smartflora/v1/{node_id}/status     QoS 1, retained: "online" on connect, "offline" as the Last Will
+//   smartflora/v1/{node_id}/safety     QoS 1, retained: the emergency stop and float switch, on change and on connect
 // Each telemetry line is also printed to serial.
 // The sensors are read on a task of their own (sampler.h); loop() handles OTA and MQTT, and delivers the samples: they
 // wait in a buffer (delivery.h) until the gateway acknowledges them, so an outage of Wi-Fi or the gateway loses none.
+// The emergency stop button and the float switch come in by interrupt, on a task above all others (safety.h).
 // New firmware can be pushed over Wi-Fi (ota.h).
 // The task watchdog restarts the board if loop() or the sampler task hangs.
 #include <Arduino.h>
@@ -17,6 +19,7 @@
 
 #include "delivery.h"
 #include "ota.h"
+#include "safety.h"
 #include "sampler.h"
 #include "secrets.h"  // copy secrets.example.h
 #include "sensors.h"
@@ -27,13 +30,14 @@ constexpr uint32_t RECONNECT_MS = 5000;
 constexpr uint32_t WATCHDOG_S = 30;  // loop() or the sampler stalled for this long restarts the node
 constexpr size_t BACKLOG = 720;      // samples kept while they cannot be delivered: one hour, about 46 KB of RAM
 constexpr size_t JSON_BYTES = 640;   // one telemetry message
-constexpr char FW_VERSION[] = "0.5.0";  // raise on every release: node status reports it
+constexpr char FW_VERSION[] = "0.6.0";  // raise on every release: node status reports it
 
 // espMqttClient keeps pointers to the client id, topic and Last Will payload, so these must outlive it.
 char nodeId[18];  // "node-" + 12 hex digits
 char topicTelemetry[48];
 char topicStatus[48];
 char topicAck[48];
+char topicSafety[48];
 char willPayload[64];
 
 struct Ack {
@@ -88,6 +92,15 @@ void publishOnline() {
            resetReason(), statusOf(sensors::DS18B20), statusOf(sensors::SOIL), statusOf(sensors::DHT22),
            statusOf(sensors::BH1750_));
   mqtt.publish(topicStatus, 1, true, json);
+}
+
+// Runs on the safety task. Retained, so the gateway also learns it after its own restart; while there is no broker,
+// nothing is queued and the state goes out on the next connect.
+void publishSafety(bool estop, bool waterLow) {
+  char json[96];
+  snprintf(json, sizeof(json), "{\"node_id\":\"%s\",\"estop\":%s,\"water_low\":%s}", nodeId,
+           estop ? "true" : "false", waterLow ? "true" : "false");
+  mqtt.publish(topicSafety, 1, true, json);
 }
 
 // A failed sensor is sent as null, never 0 (contracts/README.md).
@@ -186,6 +199,7 @@ void setup() {
   snprintf(topicTelemetry, sizeof(topicTelemetry), "smartflora/v1/%s/telemetry", nodeId);
   snprintf(topicStatus, sizeof(topicStatus), "smartflora/v1/%s/status", nodeId);
   snprintf(topicAck, sizeof(topicAck), "smartflora/v1/%s/ack", nodeId);
+  snprintf(topicSafety, sizeof(topicSafety), "smartflora/v1/%s/safety", nodeId);
   snprintf(willPayload, sizeof(willPayload), "{\"node_id\":\"%s\",\"state\":\"offline\"}", nodeId);
 
   mqtt.setServer(MQTT_HOST, 1883);
@@ -197,9 +211,11 @@ void setup() {
   mqtt.onConnect([](bool) {
     mqtt.subscribe(topicAck, 1);
     publishOnline();
+    safety::republish();
   });
   mqtt.onMessage(onMessage);
   ota::begin(nodeId, sampler::pause, sampler::resume);
+  safety::begin(publishSafety);  // before Wi-Fi: the button works from the start
 
   WiFi.begin(WIFI_SSID, WIFI_PASSWORD);  // the core reconnects on its own after a drop
   lastConnectMs = millis() - RECONNECT_MS;  // no back-off before the first connect attempt

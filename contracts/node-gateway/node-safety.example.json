@@ -1,0 +1,4 @@
+[
+  { "node_id": "node-a4cf12b07e10", "estop": false, "water_low": false },
+  { "node_id": "node-a4cf12b07e10", "estop": true, "water_low": false }
+]

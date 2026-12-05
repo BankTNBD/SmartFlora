@@ -88,7 +88,7 @@
             "fan": { "$ref": "../common/common.schema.json#/$defs/switchState" },
             "pump_reason": {
               "description": "Present when the gateway forced the pump off or refused to switch it on. low_water: the tank is below the minimum level or the level is unknown. max_runtime: it reached the longest run allowed.",
-              "enum": ["low_water", "max_runtime"]
+              "enum": ["low_water", "max_runtime", "emergency_stop"]
             }
           }
         }
@@ -111,7 +111,7 @@
           "properties": {
             "kind": {
               "description": "pot_offline: a node went away or stopped reporting. pot_low / pot_high: a pot's metric left its optimal range. pot_sensor: a node's sensor failed. water_low: the tank is low. tds_low / tds_high: the water quality is off. tank_sensor: a tank sensor failed. pump_max_runtime: the pump was stopped for running too long. gateway_started: the gateway service started. ai_advice: the AI advice that moves auto mode's switching points changed (cleared: back to the normal rules).",
-              "enum": ["pot_offline", "pot_low", "pot_high", "pot_sensor", "water_low", "tds_low", "tds_high", "tank_sensor", "pump_max_runtime", "gateway_started", "ai_advice"]
+              "enum": ["pot_offline", "pot_low", "pot_high", "pot_sensor", "water_low", "tds_low", "tds_high", "tank_sensor", "pump_max_runtime", "gateway_started", "ai_advice", "emergency_stop"]
             },
             "state": { "enum": ["raised", "cleared"] },
             "node_id": { "description": "The pot, for pot_* kinds.", "$ref": "../common/common.schema.json#/$defs/nodeId" },
@@ -149,7 +149,7 @@
             "status": { "enum": ["applied", "rejected"] },
             "error_code": {
               "description": "Machine-readable reason, translated by the UI (key, not text). not_manual_mode: a command arrived while the gateway is in auto mode. expired: expires_at had already passed. low_water: the pump was not switched on because the tank is below the minimum level or the level is unknown. actuator_fault: the pump or fan could not be switched.",
-              "enum": ["not_manual_mode", "expired", "low_water", "actuator_fault"]
+              "enum": ["not_manual_mode", "expired", "low_water", "actuator_fault", "emergency_stop"]
             }
           },
           "if": { "properties": { "status": { "const": "rejected" } } },

@@ -128,6 +128,7 @@ Greenhouse health: 0 abnormal values = normal (green) · 1 value = yellow · 2 o
 
 - **Auto (default):** pump turns on when soil moisture < lower bound + 5 · fan turns on when temperature > upper bound − 1 or air humidity > upper bound − 3 · pump/fan buttons are disabled. An AI model may move these points for a limited time ([`gateway/README.md`](../../gateway/README.md#ai-advice-gemini))
 - **Manual:** the user toggles the pump/fan directly
+- **Emergency stop** (a button on a sensor node) and **float switch:** in both modes the stop keeps pump and fan off until it is released, the float switch keeps the pump off; the controls say why ([`gateway/README.md`](../../gateway/README.md#tank-pump-and-fan))
 
 ### 4.3 Alerts
 Shows the out-of-range values of **all greenhouses** live. An entry disappears on its own once the value returns to range.

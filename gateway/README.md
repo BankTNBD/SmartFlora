@@ -107,12 +107,24 @@ transistor that pulls the input low (this one needs `active_low = false`).
   pulses of `pump_pulse_s` with `pump_rest_s` between them. The fan runs when the average air temperature is above the
   upper bound − 1 or the humidity above the upper bound − 3, with hysteresis. It keeps working without internet, using
   the last mode and plant settings it received.
+- **Emergency stop and float switch** (wired to a node, [`firmware/node`](../firmware/node/README.md#emergency-stop-and-float-switch-interrupts)):
+  the relays switch as soon as the node's message arrives. While any node reports the stop, pump and fan are off, commands
+  to switch them on are rejected as `emergency_stop` and auto mode waits. While any node reports low water, the pump is
+  off. On release, manual mode leaves everything off; auto mode carries on at once and may start the pump again.
+  The state is kept across restarts of this service and still counts if the node goes silent. If a node that last said
+  stop or low water is taken out for good, clear its retained message (with the broker's user and password):
+
+  ```bash
+  mosquitto_pub -h localhost -u smartflora -P 'MQTT_PASSWORD' -t 'smartflora/v1/NODE_ID/safety' -r -n
+  ```
+
 - **Safety, in both modes:** the pump never runs below `min_water_level_pct` or when the level is unknown, and never
   longer than `pump_max_on_s`. Everything is switched off when the mode changes, when the service starts or stops, and if
   the control loop fails.
 
 These are software limits. If the Pi loses power or crashes hard, what the relays do depends on the board and wiring:
-use normally-open contacts so the pump and fan stay off without a signal, and add a float switch if a flood would matter.
+use normally-open contacts so the pump and fan stay off without a signal. The node's switches also act through this
+software, over Wi-Fi: where a flood or an injury would matter, add a switch in the pump's own power supply.
 
 **Without the hardware:** set `driver = "simulate"` under `[hardware]` (made-up tank readings, relays that only exist in
 memory). Remove the `[hardware]` section to run the gateway without any of this.
@@ -135,6 +147,7 @@ Discord channel.
 | Tank low | Water level under `low_water_pct` (20 %) |
 | Water quality | TDS above `tds_max_ppm` (1500) or under `tds_min_ppm` (off) |
 | Pump stopped | It reached `pump_max_on_s` (reported at once) |
+| Emergency stop | Pressed and released, each reported at once and every time |
 | Gateway started | The service started, e.g. after a power cut |
 
 The same problem is not reported again within `repeat_s` (30 min); one that comes back sooner is reported if it is still

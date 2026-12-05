@@ -51,6 +51,10 @@ describe("alerts", () => {
     expect([alertKey(a), alertStatus(a)]).toEqual(["ev_ai_advice", "off"]);
     expect(toAlert("2", { ...advice, ventilation: "lots" })).toBeNull();
   });
+  it("reads the emergency stop", () => {
+    const a = toAlert("1", { ts: at(0), kind: "emergency_stop", state: "raised" })!;
+    expect([alertKey(a), alertStatus(a)]).toEqual(["ev_emergency_stop", "bad"]);
+  });
   it("skips what it cannot read", () => {
     for (const bad of [{ ...raw, kind: "fire" }, { ...raw, state: "?" }, { ...raw, node_id: undefined }, { ...raw, metric: "co2" }, { ts: at(0), kind: "tank_sensor", state: "raised" }])
       expect(toAlert("x", bad)).toBeNull();

@@ -82,6 +82,12 @@
     "payload": { "kind": "ai_advice", "state": "raised", "watering": "more", "ventilation": "same", "watering_confidence": 0.82, "ventilation_confidence": 0.74 }
   },
   {
+    "id": "2f7b9c14-5e3a-4d86-b0c9-8a1f4e6d3b27",
+    "type": "alert",
+    "ts": "2026-11-15T03:50:00Z",
+    "payload": { "kind": "emergency_stop", "state": "raised" }
+  },
+  {
     "id": "b83f1e60-2d9c-4b7a-90e5-6c4a8d1f3b05",
     "type": "result",
     "ts": "2026-11-15T03:21:05Z",

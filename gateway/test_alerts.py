@@ -74,6 +74,9 @@ class ConditionTest(unittest.TestCase):
         c = tank({"water_level_pct": 15, "water_tds_ppm": 100}, at=900)  # old sample
         self.assertEqual((c["water_low"], c["tank_sensor|tds"]), (None, None))
         self.assertTrue(tank({}, control={"pump_reason": "max_runtime"})["pump_max_runtime"])
+        stopped = tank({}, control={"pump_reason": "emergency_stop"})
+        self.assertEqual((stopped["emergency_stop"], stopped["pump_max_runtime"]), (True, False))
+        self.assertFalse(tank({})["emergency_stop"])
 
 
 class TrackerTest(unittest.TestCase):
@@ -121,6 +124,13 @@ class TrackerTest(unittest.TestCase):
         self.assertEqual(self.at(460, True), [])
         self.assertEqual(self.at(1859, True), [])
         self.assertEqual(self.at(1860, True), ["raised"])  # still there 30 min after the last report
+
+    def test_every_emergency_stop_is_told_however_soon(self):
+        for t in (0, 10, 20):
+            self.assertEqual(self.at(t, True, hold=0, repeat=0), ["raised"])
+            self.assertEqual(self.at(t + 5, False, hold=0, repeat=0), ["cleared"])
+        self.assertIn("ฉุกเฉิน", alerts.describe({"kind": "emergency_stop", "state": "raised"}, {}))
+        self.assertIn("ปลด", alerts.describe({"kind": "emergency_stop", "state": "cleared"}, {}))
 
     def test_what_was_reported_survives_a_restart(self):
         self.at(0, True)

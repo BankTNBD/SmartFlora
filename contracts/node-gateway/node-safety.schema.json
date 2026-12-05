@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://smartflora.example/contracts/v1/node-gateway/node-safety.schema.json",
+  "title": "Safety switches",
+  "description": "Sensor node -> Gateway. MQTT topic smartflora/v1/{node_id}/safety, QoS 1, retained. The emergency stop and float switch wired to a node: sent when either changes and on every connect. The gateway keeps pump and fan off while any node says estop, and the pump off while any node says water_low. An empty retained message removes a node's say.",
+  "type": "object",
+  "required": ["node_id", "estop", "water_low"],
+  "additionalProperties": false,
+  "properties": {
+    "node_id": { "$ref": "../common/common.schema.json#/$defs/nodeId" },
+    "estop": { "description": "The emergency stop is latched. It stays so across node restarts, until the button is pressed again and held.", "type": "boolean" },
+    "water_low": { "description": "The float switch reports low water. false on a node without one.", "type": "boolean" }
+  }
+}

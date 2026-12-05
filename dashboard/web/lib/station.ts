@@ -26,13 +26,16 @@ export interface Tank {
   faults: Fault[];
 }
 
+const PUMP_REASONS = ["low_water", "max_runtime", "emergency_stop"] as const; // emergency_stop: the fan is off too
+export type PumpReason = (typeof PUMP_REASONS)[number];
+
 /** What the gateway says the relays are doing. */
 export interface Control {
   ts: Date;
   mode: Mode;
   pump: boolean;
   fan: boolean;
-  pumpReason: "low_water" | "max_runtime" | null; // why the pump was forced off or refused
+  pumpReason: PumpReason | null; // why the pump was forced off or refused
 }
 
 export interface Command {
@@ -58,7 +61,7 @@ export function toTank(raw: unknown): Tank | null {
 export function toControl(raw: unknown): Control | null {
   const d = obj(raw), ts = date(d?.ts);
   if (!d || !ts || !isMode(d.mode)) return null;
-  const reason = d.pump_reason === "low_water" || d.pump_reason === "max_runtime" ? d.pump_reason : null;
+  const reason = PUMP_REASONS.find((r) => r === d.pump_reason) ?? null;
   return { ts, mode: d.mode, pump: d.pump === "on", fan: d.fan === "on", pumpReason: reason };
 }
 

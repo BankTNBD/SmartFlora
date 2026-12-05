@@ -48,7 +48,7 @@ export default function AlertHistory({ alerts, error, lang, house, pot }: Props)
             <li key={a.gateway + a.id} className="flex items-baseline gap-2">
               <span aria-hidden="true" className={cn("size-2 flex-none translate-y-[-1px] rounded-full", DOT[alertStatus(a)])} />
               <span className="flex-none font-mono text-xs text-muted-foreground">{a.ts.toLocaleString(loc, { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })}</span>
-              <span><b>{house(a.gateway)}</b>{a.kind !== "gateway_started" && a.kind !== "ai_advice" && ` · ${a.nodeId ? pot(a.gateway, a.nodeId) : t("ah_tank")}`} · {text(a)}</span>
+              <span><b>{house(a.gateway)}</b>{a.kind !== "gateway_started" && a.kind !== "ai_advice" && a.kind !== "emergency_stop" && ` · ${a.nodeId ? pot(a.gateway, a.nodeId) : t("ah_tank")}`} · {text(a)}</span>
             </li>
           ))}
         </ul>

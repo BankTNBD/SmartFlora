@@ -36,12 +36,13 @@ DEFAULTS = {"hold_s": 60, "repeat_s": 1800, "metrics": ["soil", "temp"], "low_wa
 class Condition:
     """One thing that can be wrong. `active` is None when it cannot be told now (the pot is offline, no data yet)."""
 
-    def __init__(self, key, active, payload, hold=None, announce_end=True):
+    def __init__(self, key, active, payload, hold=None, announce_end=True, repeat=None):
         self.key = key
         self.active = active
         self.payload = payload  # the alert frame's payload, without `state`
         self.hold = hold  # seconds the change must last; None: the configured hold_s
         self.announce_end = announce_end
+        self.repeat = repeat  # seconds before the same problem is reported again; None: the configured repeat_s
 
 
 def node_conditions(latest, offline, pots, types, now, started, cfg, ranges=True):
@@ -102,6 +103,9 @@ def tank_conditions(tank, control, now, cfg):
     if cfg["tds_min_ppm"]:
         add("tds_low", None if tds is None else tds < cfg["tds_min_ppm"], value=tds, limit=cfg["tds_min_ppm"])
     # An event rather than a state: reported at once, and its end (the next time the pump starts) says nothing.
+    # Every press and release is told at once, however soon after the last.
+    out.append(Condition("emergency_stop", control.get("pump_reason") == "emergency_stop", {"kind": "emergency_stop"},
+                         hold=0, repeat=0))
     out.append(Condition("pump_max_runtime", control.get("pump_reason") == "max_runtime", {"kind": "pump_max_runtime"},
                          hold=0, announce_end=False))
     return out
@@ -137,7 +141,8 @@ class Tracker:
                     self.state[c.key] = s
                     changed = True
             # Also reached later by a problem that came back too soon to be reported and then stayed.
-            if c.active and s["active"] and not s["told"] and (s["at"] is None or wall - s["at"] >= self.repeat_s):
+            repeat = self.repeat_s if c.repeat is None else c.repeat
+            if c.active and s["active"] and not s["told"] and (s["at"] is None or wall - s["at"] >= repeat):
                 s["told"], s["at"] = True, wall
                 self.state[c.key] = s
                 events.append({**c.payload, "state": "raised"})
@@ -188,6 +193,8 @@ def describe(event, pots):
             return "✅ ถังน้ำ: คุณภาพน้ำ (TDS) กลับมาปกติ"
         word = "ต่ำ" if kind == "tds_low" else "สูง"
         return f"🟠 ถังน้ำ: ค่า TDS {word}ผิดปกติ {number(event['value'])} ppm (เกณฑ์ {number(event['limit'])} ppm)"
+    if kind == "emergency_stop":
+        return "🛑 กดปุ่มหยุดฉุกเฉิน: ปิดปั๊มน้ำและพัดลมแล้ว" if raised else "✅ ปลดปุ่มหยุดฉุกเฉินแล้ว"
     if kind == "pump_max_runtime":
         return "🟠 ปั๊มน้ำถูกหยุดเพราะทำงานนานเกินกำหนด"
     return f"{kind}: {event['state']}"

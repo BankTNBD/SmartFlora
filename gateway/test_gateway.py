@@ -12,6 +12,11 @@ NODE = "node-a4cf12b07e10"
 GW = "gw-b827eb123456"
 TOPIC = f"smartflora/v1/{NODE}/telemetry"
 STATUS_TOPIC = f"smartflora/v1/{NODE}/status"
+SAFETY_TOPIC = f"smartflora/v1/{NODE}/safety"
+
+
+def switches(estop=False, water_low=False, node=NODE):
+    return json.dumps({"node_id": node, "estop": estop, "water_low": water_low})
 
 
 def telemetry(boot=1, seq=0, **over):
@@ -41,6 +46,37 @@ class Base(unittest.TestCase):
 
     def queued(self):
         return self.outbox.batch()[1]
+
+
+class SafetyMessageTest(Base):
+    def test_any_node_can_stop_and_each_releases_only_its_own(self):
+        other = "node-bbbbbbbbbbbb"
+        told = []
+        self.g.on_safety = lambda: told.append(self.g.node_safety())
+        self.assertEqual(self.g.node_safety(), (False, False))
+        self.g.handle(SAFETY_TOPIC, switches(estop=True))
+        self.g.handle(f"smartflora/v1/{other}/safety", switches(water_low=True, node=other))
+        self.g.handle(SAFETY_TOPIC, switches(estop=True))  # the retained copy again: nothing new
+        self.g.handle(STATUS_TOPIC, json.dumps({"node_id": NODE, "state": "offline"}))  # gone, still stopped
+        self.assertEqual(self.g.node_safety(), (True, True))
+        self.g.handle(SAFETY_TOPIC, switches())
+        self.assertEqual(told, [(True, False), (True, True), (False, True)])
+        self.assertEqual(self.queued()[1:], [])  # nothing but the node status goes up from here
+
+    def test_survives_a_restart_and_an_empty_message_clears_it(self):
+        self.g.handle(SAFETY_TOPIC, switches(estop=True))
+        again = gw.Gateway(self.outbox, interval_s=30)
+        self.assertEqual(again.node_safety(), (True, False))
+        again.handle(SAFETY_TOPIC, b"")
+        self.assertEqual(gw.Gateway(self.outbox, interval_s=30).node_safety(), (False, False))
+
+    def test_bad_messages_change_nothing(self):
+        self.g.handle(SAFETY_TOPIC, switches(estop=True))
+        for bad in ("{", "[]", json.dumps({"node_id": NODE, "estop": 0, "water_low": False}),
+                    json.dumps({"node_id": NODE, "estop": False}), switches(node="node-bbbbbbbbbbbb")):
+            with self.assertLogs("gateway", "WARNING"):
+                self.g.handle(SAFETY_TOPIC, bad)
+        self.assertEqual(self.g.node_safety(), (True, False))
 
 
 class GatewayTest(Base):

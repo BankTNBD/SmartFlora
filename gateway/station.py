@@ -35,6 +35,15 @@ class Station:
         mode = self.outbox.load("mode")
         if mode:
             controller.set_mode(mode)
+        controller.set_safety(*gateway.node_safety())  # a stop from before the restart
+
+    def apply_safety(self):
+        """The nodes' emergency stop and float switch to the controller, then up to the dashboard."""
+        # Read inside the controller's lock, so that of two threads the later one cannot apply the older state. Not
+        # inside this station's lock: the relays must not wait for a tank sample.
+        with self.controller.lock:
+            self.controller.set_safety(*self.gateway.node_safety())
+        self.report()
 
     def set_mode(self, mode):
         with self.lock:
@@ -93,6 +102,8 @@ class Station:
                 if now - self.uploaded >= self.upload_interval:
                     self.uploaded = now
                     self.outbox.add(self.gateway._frame("tank_telemetry", ts, {"readings": readings, "faults": faults}))
+            with self.controller.lock:
+                self.controller.set_safety(*self.gateway.node_safety())
             latest, offline = self.gateway.node_readings()
             self.controller.tick(climate(latest, offline, self.pots, self.types, now))
             self.report()

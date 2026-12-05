@@ -3,6 +3,7 @@
 MQTT (node -> gateway, contracts/node-gateway) -> validate -> de-duplicate -> persistent outbox -> Firestore.
 Each telemetry message is answered with an ack once its sample is in the outbox's database; the node keeps the sample
 and sends it again until then.
+A node's emergency stop and float switch (…/safety) reach the pump and fan the moment they arrive.
 With a [hardware] section in the config it also runs the greenhouse station (station.py): the tank sensors and the pump
 and fan relays wired to the Pi, controlled from the dashboard.
 It watches for problems and reports them to the dashboard and a Discord channel (alerts.py), and with [ai] in the
@@ -113,6 +114,13 @@ def validate_status(msg, node_id):
         raise Invalid("bad state")
 
 
+def validate_safety(msg, node_id):
+    if not isinstance(msg, dict) or msg.get("node_id") != node_id:
+        raise Invalid("bad safety message")
+    if set(msg) != {"node_id", "estop", "water_low"} or not all(isinstance(msg[k], bool) for k in ("estop", "water_low")):
+        raise Invalid("bad safety message")
+
+
 class Outbox:
     """SQLite store-and-forward queue, the last (boot, seq) seen per node and the delivery log, committed together."""
 
@@ -180,6 +188,9 @@ class Gateway:
         self.images_lock = threading.Lock()
         self.latest = {}  # node_id -> (monotonic sample time, readings): every fresh sample, for the control loop
         self.offline = set()  # nodes whose last status was "offline"
+        # node_id -> {"estop", "water_low"}. Kept across restarts: a stop must hold before the broker is back.
+        self.safety = outbox.load("safety") or {}
+        self.on_safety = None  # called when that changes, on the MQTT thread
         self.nodes_lock = threading.Lock()
         self.now = lambda: datetime.now(timezone.utc)
         self.mono = time.monotonic
@@ -193,11 +204,17 @@ class Gateway:
             if kind == "image":  # binary JPEG, not JSON
                 self._image(raw, node_id)
                 return
+            if kind == "safety" and not raw:  # the retained state was cleared: the node is gone for good
+                self._safety(None, node_id)
+                return
             msg = json.loads(raw)
             if kind == "telemetry":
                 self._telemetry(msg, node_id)
             elif kind == "status":
                 self._status(msg, node_id)
+            elif kind == "safety":
+                validate_safety(msg, node_id)
+                self._safety({k: msg[k] for k in ("estop", "water_low")}, node_id)
         except (Invalid, ValueError) as e:  # ValueError covers bad JSON and the topic unpack
             log.warning("dropped %s: %s", topic, e)
         except sqlite3.Error:  # no ack goes out, so the node sends a sample again
@@ -227,6 +244,29 @@ class Gateway:
         """Copies of (latest readings per node, offline nodes), for the control loop on another thread."""
         with self.nodes_lock:
             return dict(self.latest), set(self.offline)
+
+    def node_safety(self):
+        """(emergency stop, low water) as the nodes report them: true while any node says so, also one that has
+        gone silent since."""
+        with self.nodes_lock:
+            return (any(s["estop"] for s in self.safety.values()), any(s["water_low"] for s in self.safety.values()))
+
+    def _safety(self, state, node_id):
+        with self.nodes_lock:
+            if self.safety.get(node_id) == state:
+                return
+            if state is None:
+                del self.safety[node_id]
+            else:
+                self.safety[node_id] = state
+            kept = dict(self.safety)
+        log.warning("%s: %s", node_id, "safety state cleared" if state is None else
+                    f"emergency stop {'ON' if state['estop'] else 'off'}, float switch {'LOW' if state['water_low'] else 'ok'}")
+        try:
+            if self.on_safety:
+                self.on_safety()  # first: the relays matter more than the record
+        finally:
+            self.outbox.save("safety", kept)
 
     def _frame(self, type_, ts, payload):
         return {"id": str(uuid.uuid4()), "type": type_, "ts": iso(ts), "payload": payload}
@@ -434,6 +474,7 @@ def main(config_path):
 
         sensors, relays = hardware.build(cfg)
         station = Station(gateway, Controller(relays, cfg.get("control")), sensors, cfg["tank"], up["telemetry_interval_s"])
+        gateway.on_safety = station.apply_safety
     m = cfg["mqtt"]
 
     # Clean session: Mosquitto holds nothing while the gateway is down. The nodes keep what was not acknowledged and send
@@ -446,7 +487,8 @@ def main(config_path):
     def on_connect(c, userdata, flags, reason_code, properties):
         log.info("MQTT connected: %s", reason_code)
         if not reason_code.is_failure:
-            c.subscribe([("smartflora/v1/+/telemetry", 1), ("smartflora/v1/+/status", 1), ("smartflora/v1/+/image", 0)])
+            c.subscribe([(f"smartflora/v1/+/{kind}", qos)
+                         for kind, qos in (("safety", 1), ("telemetry", 1), ("status", 1), ("image", 0))])
 
     client.on_connect = on_connect
     client.on_message = lambda c, u, msg: gateway.handle(msg.topic, msg.payload)
