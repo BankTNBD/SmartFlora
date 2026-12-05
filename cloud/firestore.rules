@@ -106,6 +106,17 @@ service cloud.firestore {
         allow write: if false;
       }
 
+      // What the pump and fan did and what went wrong, written by the gateway only.
+      match /control_history/{state} {
+        allow read: if allowed();
+        allow write: if false;
+      }
+
+      match /alerts/{alert} {
+        allow read: if allowed();
+        allow write: if false;
+      }
+
       match /nodes/{node} {
         allow read: if allowed();
         allow update: if allowed() && onlyChanges(['config'])
