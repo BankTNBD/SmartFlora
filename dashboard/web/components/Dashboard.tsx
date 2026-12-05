@@ -18,7 +18,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { saveArchived, saveGatewayName, saveLayout, savePlant, savePositions, savePotName, saveRange } from "@/lib/actions";
-import { type Greenhouse, useCamera, useGreenhouses, useHistory, usePlantTypes, usePots } from "@/lib/farm";
+import { type Greenhouse, useAlertHistory, useCamera, useGreenhouses, useHistory, usePlantTypes, usePots } from "@/lib/farm";
 import { type Lang, localeOf, translate } from "@/lib/i18n";
 import { MAX_SCENE_POTS, METRICS, rangeOf, type Metric } from "@/lib/model";
 import { modelFor, plantName, rangesFor } from "@/lib/plants";
@@ -26,6 +26,7 @@ import { badCount, isLive, levelOf, moveBefore, moveBy, orderPots, valueOf, type
 import { useSettings } from "@/lib/settings";
 import { LOW_WATER_PCT, stationOnline } from "@/lib/station";
 import { cn } from "@/lib/utils";
+import AlertHistory from "./AlertHistory";
 import AppHeader from "./AppHeader";
 import Brand from "./Brand";
 import HistoryChart from "./HistoryChart";
@@ -82,6 +83,7 @@ export default function Dashboard({ user, initialPotId = null }: { user: User; i
   const list: Greenhouse[] = useMemo(() => greenhouses ?? [], [greenhouses]);
   const { types } = usePlantTypes();
   const { pots: rawPots, events: potEvents, error: potsError } = usePots(list.map((g) => g.id));
+  const alertHistory = useAlertHistory(list.map((g) => g.id));
   // Each pot with the ranges of its plant type, which may have been edited on the plants page.
   const pots = useMemo(
     () => Object.fromEntries(Object.entries(rawPots).map(([gw, ps]) => [gw, ps.map((p) => ({ ...p, plantRanges: rangesFor(types, p.plant) }))])),
@@ -362,6 +364,11 @@ export default function Dashboard({ user, initialPotId = null }: { user: User; i
               </div>
             </CardContent>
           </Card>
+          <AlertHistory
+            alerts={alertHistory.alerts} error={alertHistory.error} lang={lang}
+            house={(gid) => { const g = list.find((x) => x.id === gid); return g ? ghName(g) : gid; }}
+            pot={(gid, nid) => { const p = (pots[gid] ?? []).find((x) => x.id === nid); return p ? potName(p) : `${t("pot")} ${nid.slice(-4).toUpperCase()}`; }}
+          />
         </Section>
 
         <Section id="farm3d" title={t("d3_title")}>

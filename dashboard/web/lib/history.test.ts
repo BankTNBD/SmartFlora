@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { changesOf, durationParts, nearest, runsOf, sinceOf, summarize } from "./history";
+import { alertKey, alertStatus, changesOf, durationParts, nearest, runsOf, sinceOf, summarize, toAlert, ALERT_KINDS } from "./history";
+import { I18N } from "./i18n";
 import { toControl, type Control } from "./station";
 
 const T = Date.UTC(2026, 11, 5, 3, 0, 0);
@@ -31,6 +32,30 @@ describe("actuator history", () => {
     expect(durationParts(9_400)).toEqual({ key: "dur_s", params: { s: 9 } });
     expect(durationParts(125_000)).toEqual({ key: "dur_m", params: { m: 2, s: 5 } });
     expect(durationParts(7_500_000)).toEqual({ key: "dur_h", params: { h: 2, m: 5 } });
+  });
+});
+
+describe("alerts", () => {
+  const raw = { ts: at(0), kind: "pot_low", state: "raised", node_id: "node-a", metric: "soil", value: 40, limit: 55 };
+  it("reads an event and picks its words and colour", () => {
+    const a = toAlert("1", raw)!;
+    expect(a).toMatchObject({ raised: true, nodeId: "node-a", metric: "soil", value: 40, limit: 55 });
+    expect([alertKey(a), alertStatus(a)]).toEqual(["ev_pot_low", "warn"]);
+    const end = toAlert("2", { ...raw, state: "cleared" })!;
+    expect([alertKey(end), alertStatus(end)]).toEqual(["ev_pot_low_end", "ok"]);
+  });
+  it("skips what it cannot read", () => {
+    for (const bad of [{ ...raw, kind: "fire" }, { ...raw, state: "?" }, { ...raw, node_id: undefined }, { ...raw, metric: "co2" }, { ts: at(0), kind: "tank_sensor", state: "raised" }])
+      expect(toAlert("x", bad)).toBeNull();
+  });
+  it("has words in both languages for every kind", () => {
+    for (const lang of ["th", "en"] as const) {
+      const dict = I18N[lang] as Record<string, string>;
+      for (const kind of ALERT_KINDS) {
+        expect(dict[`ev_${kind}`], kind).toBeTruthy();
+        if (kind !== "gateway_started" && kind !== "pump_max_runtime") expect(dict[`ev_${kind}_end`], kind).toBeTruthy();
+      }
+    }
   });
 });
 

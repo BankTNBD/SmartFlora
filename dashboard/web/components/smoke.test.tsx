@@ -30,6 +30,10 @@ vi.mock("@/lib/farm", async () => {
     { ts: new Date(Date.now() - 600_000), mode: "manual", pump: false, fan: false, pumpReason: null },
     { ts: new Date(Date.now() - 60_000), mode: "manual", pump: false, fan: true, pumpReason: null },
   ], error: null }),
+  useAlertHistory: () => ({ alerts: [
+    { id: "1", gateway: "gw-e45f011b7cc8", ts, kind: "pot_low", raised: true, nodeId: "node-b", metric: "soil", sensor: null, value: 41.5, limit: 55 },
+    { id: "2", gateway: "gw-e45f011b7cc8", ts, kind: "water_low", raised: false, nodeId: null, metric: null, sensor: null, value: 60, limit: 20 },
+  ], error: null }),
   useTankHistory: () => ({ samples: [], error: null }),
   useCamera: () => ({ src: "data:image/jpeg;base64,/9j/2Q==", ts }),
   useHistory: () => ({ samples: [{ ts: new Date(Date.now() - 60000), readings: { soil_moisture_pct: 58 } }, { ts, readings: { soil_moisture_pct: 60 } }], error: null }),
@@ -72,9 +76,9 @@ describe("Dashboard smoke render", () => {
     expect(html.match(/role="switch"/g)).toHaveLength(2);
   });
 
-  it("shows since when the fan runs, and the numbers under a chart", () => {
+  it("shows what the gateway recorded: alerts, and since when the fan runs", () => {
     const html = render(<Dashboard user={{ email: "a@b.c", signOut: () => {} }} initialPotId="node-a" />);
-    for (const text of ["เปิดตั้งแต่", "ประวัติปั๊มและพัดลม"]) expect(html).toContain(text);
+    for (const text of ["ประวัติการแจ้งเตือน", "ความชื้นดินต่ำ 41.5 % (เกณฑ์ 55 %)", "ระดับน้ำกลับมาปกติ", "เปิดตั้งแต่", "ประวัติปั๊มและพัดลม"]) expect(html).toContain(text);
     expect(html.replaceAll("<!-- -->", "")).toContain("ต่ำสุด 58.0 · เฉลี่ย 59.0 · สูงสุด 60.0");
   });
 

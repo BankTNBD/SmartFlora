@@ -1,8 +1,12 @@
-// Pure parsing and sums over what happened: the pump and fan's past states, and the numbers under a history chart.
-// The Firestore reads are in farm.ts.
+// Pure parsing and sums over what happened: the pump and fan's past states, the gateway's alerts, and the numbers under
+// a history chart. The Firestore reads are in farm.ts.
 import type { Range } from "./model";
 import type { Actuator, Control } from "./station";
 import { ACTUATORS } from "./station";
+
+type Raw = Record<string, unknown>;
+const obj = (v: unknown): Raw | null => (v && typeof v === "object" ? (v as Raw) : null);
+const date = (v: unknown): Date | null => (typeof (v as { toDate?: unknown } | null)?.toDate === "function" ? (v as { toDate: () => Date }).toDate() : null);
 
 export interface Run {
   from: number; // epoch ms
@@ -63,6 +67,42 @@ export function durationParts(ms: number): { key: "dur_s" | "dur_m" | "dur_h"; p
   if (total < 3600) return { key: "dur_m", params: { m: Math.floor(total / 60), s: total % 60 } };
   return { key: "dur_h", params: { h: Math.floor(total / 3600), m: Math.floor((total % 3600) / 60) } };
 }
+
+export const ALERT_KINDS = ["pot_offline", "pot_low", "pot_high", "pot_sensor", "water_low", "tds_low", "tds_high", "tank_sensor", "pump_max_runtime", "gateway_started"] as const;
+export type AlertKind = (typeof ALERT_KINDS)[number];
+
+/** One event the gateway reported (contracts/gateway-cloud/uplink-frame `alert`). */
+export interface AlertEntry {
+  id: string;
+  ts: Date;
+  kind: AlertKind;
+  raised: boolean; // false: the problem ended
+  nodeId: string | null;
+  metric: "soil" | "temp" | "hum" | null;
+  sensor: string | null;
+  value: number | null;
+  limit: number | null;
+}
+
+export function toAlert(id: string, raw: unknown): AlertEntry | null {
+  const d = obj(raw), ts = date(d?.ts);
+  if (!d || !ts || !ALERT_KINDS.includes(d.kind as AlertKind) || (d.state !== "raised" && d.state !== "cleared")) return null;
+  const kind = d.kind as AlertKind;
+  const metric = d.metric === "soil" || d.metric === "temp" || d.metric === "hum" ? d.metric : null;
+  const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : null);
+  const text = (v: unknown) => (typeof v === "string" ? v : null);
+  // A kind that names a pot, metric or sensor is unreadable without it.
+  if (kind.startsWith("pot_") && !text(d.node_id)) return null;
+  if ((kind === "pot_low" || kind === "pot_high") && !metric) return null;
+  if (kind.endsWith("_sensor") && !text(d.sensor)) return null;
+  return { id, ts, kind, raised: d.state === "raised", nodeId: text(d.node_id), metric, sensor: text(d.sensor), value: num(d.value), limit: num(d.limit) };
+}
+
+export const alertKey = (a: AlertEntry) => `ev_${a.kind}${a.raised ? "" : "_end"}`;
+
+export type AlertStatus = "ok" | "warn" | "bad" | "off";
+export const alertStatus = (a: AlertEntry): AlertStatus =>
+  !a.raised ? "ok" : a.kind === "gateway_started" ? "off" : a.kind === "pot_low" || a.kind === "pot_high" || a.kind === "tds_low" || a.kind === "tds_high" || a.kind === "pump_max_runtime" ? "warn" : "bad";
 
 export interface Point {
   ts: Date;

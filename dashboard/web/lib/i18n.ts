@@ -50,7 +50,13 @@ const th = {
   act_history: "ประวัติปั๊มและพัดลม", act_since_on: "เปิดตั้งแต่ {t}", act_since_off: "ปิดตั้งแต่ {t}", act_summary: "เปิด {n} ครั้ง · รวม {d}", act_none: "ยังไม่มีการเปิดปิดในประวัติ", act_changes: "การเปลี่ยนล่าสุด", act_on: "{a} เปิด", act_off: "{a} ปิด",
   dur_s: "{s} วินาที", dur_m: "{m} นาที {s} วินาที", dur_h: "{h} ชั่วโมง {m} นาที",
   ch_stats: "ต่ำสุด {min} · เฉลี่ย {avg} · สูงสุด {max}", ch_in_range: "อยู่ในช่วง {p}% ของจุดข้อมูล",
+  ah_title: "ประวัติการแจ้งเตือน", ah_hint: "gateway บันทึกเมื่อปัญหาเริ่มและจบ และส่งข้อความเดียวกันเข้า Discord ถ้าตั้งค่าไว้", ah_none: "ยังไม่มีประวัติการแจ้งเตือน", ah_tank: "ถังน้ำและอุปกรณ์",
   history_denied: "อ่านประวัติไม่ได้: {e} (ถ้าเพิ่งอัปเดตระบบ ตรวจว่า deploy firestore.rules ล่าสุดแล้ว)",
+  sensor_soil: "เซนเซอร์ความชื้นดิน", sensor_ds18b20: "เซนเซอร์อุณหภูมิดิน", sensor_dht22: "เซนเซอร์อุณหภูมิและความชื้นอากาศ", sensor_bh1750: "เซนเซอร์แสง",
+  ev_pot_offline: "ขาดการติดต่อ", ev_pot_offline_end: "กลับมาออนไลน์", ev_pot_low: "{m}ต่ำ", ev_pot_low_end: "{m}กลับมาอยู่ในช่วง", ev_pot_high: "{m}สูง", ev_pot_high_end: "{m}กลับมาอยู่ในช่วง",
+  ev_pot_sensor: "{s} ใช้งานไม่ได้", ev_pot_sensor_end: "{s} กลับมาใช้งานได้", ev_tank_sensor: "{s} ใช้งานไม่ได้", ev_tank_sensor_end: "{s} กลับมาใช้งานได้",
+  ev_water_low: "น้ำในถังเหลือน้อย", ev_water_low_end: "ระดับน้ำกลับมาปกติ", ev_tds_low: "ค่า TDS ต่ำผิดปกติ", ev_tds_low_end: "ค่า TDS กลับมาปกติ", ev_tds_high: "ค่า TDS สูงผิดปกติ", ev_tds_high_end: "ค่า TDS กลับมาปกติ",
+  ev_pump_max_runtime: "ปั๊มถูกหยุดเพราะทำงานนานเกินกำหนด", ev_gateway_started: "gateway เริ่มทำงาน", ev_value: "{v} {u} (เกณฑ์ {l} {u})",
   no_access_title: "บัญชีนี้ไม่ได้รับอนุญาต", no_access_desc: "บัญชี {email} ไม่อยู่ในรายชื่อผู้ใช้ที่อนุญาต โปรดติดต่อผู้ดูแลระบบเพื่อขอสิทธิ์ หรือออกจากระบบแล้วใช้บัญชีอื่น",
 };
 const en: typeof th = {
@@ -104,7 +110,13 @@ const en: typeof th = {
   act_history: "Pump and fan history", act_since_on: "On since {t}", act_since_off: "Off since {t}", act_summary: "Switched on {n} time(s) · {d} in total", act_none: "No switching in the history yet", act_changes: "Latest changes", act_on: "{a} on", act_off: "{a} off",
   dur_s: "{s} s", dur_m: "{m} min {s} s", dur_h: "{h} h {m} min",
   ch_stats: "Min {min} · average {avg} · max {max}", ch_in_range: "{p}% of samples in range",
+  ah_title: "Alert history", ah_hint: "The gateway records when a problem starts and ends, and posts the same to Discord if set up", ah_none: "No alerts recorded yet", ah_tank: "Tank and devices",
   history_denied: "Cannot read the history: {e} (after an update, check that the latest firestore.rules is deployed)",
+  sensor_soil: "Soil moisture sensor", sensor_ds18b20: "Soil temperature sensor", sensor_dht22: "Air temperature and humidity sensor", sensor_bh1750: "Light sensor",
+  ev_pot_offline: "lost contact", ev_pot_offline_end: "back online", ev_pot_low: "{m} low", ev_pot_low_end: "{m} back in range", ev_pot_high: "{m} high", ev_pot_high_end: "{m} back in range",
+  ev_pot_sensor: "{s} failed", ev_pot_sensor_end: "{s} working again", ev_tank_sensor: "{s} failed", ev_tank_sensor_end: "{s} working again",
+  ev_water_low: "Tank water is low", ev_water_low_end: "Water level back to normal", ev_tds_low: "TDS unusually low", ev_tds_low_end: "TDS back to normal", ev_tds_high: "TDS unusually high", ev_tds_high_end: "TDS back to normal",
+  ev_pump_max_runtime: "The pump was stopped for running too long", ev_gateway_started: "Gateway started", ev_value: "{v} {u} (limit {l} {u})",
   no_access_title: "This account is not allowed", no_access_desc: "{email} is not on the list of allowed users. Ask an administrator for access, or sign out and use another account.",
 };
 
@@ -114,7 +126,7 @@ export type Key = keyof typeof th;
 
 export const translate = (lang: Lang, key: string, params?: Record<string, string | number>) => {
   let s: string = (I18N[lang] as Record<string, string>)[key] ?? key;
-  for (const k in params) s = s.replace(`{${k}}`, String(params[k]));
+  for (const k in params) s = s.replaceAll(`{${k}}`, String(params[k]));
   return s;
 };
 export const localeOf = (lang: Lang) => (lang === "th" ? "th-TH" : "en-GB");
