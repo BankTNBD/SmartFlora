@@ -130,7 +130,9 @@ Greenhouse health: 0 abnormal values = normal (green) · 1 value = yellow · 2 o
 - **Manual:** the user toggles the pump/fan directly
 
 ### 4.3 Alerts
-Shows the out-of-range values of **all greenhouses** live (no history is kept). An entry disappears on its own once the value returns to range.
+Shows the out-of-range values of **all greenhouses** live. An entry disappears on its own once the value returns to range.
+
+Below it, the **alert history** lists what the gateways recorded: when each problem started and ended. The gateway posts the same events to a Discord channel (see [`gateway/README.md`](../../gateway/README.md)).
 
 ### 4.4 Browser storage
 Store only **settings** (language, selected greenhouse, names/plants/modes) in `localStorage`, and wrap every read/write in try/catch (it may be unavailable in private mode or some environments). Sensor values are not stored.

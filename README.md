@@ -23,7 +23,7 @@ flowchart LR
 
     subgraph UI["User Interface"]
         DASH["Dashboard<br/>Website, real-time"]
-        LINE["LINE Application<br/>Alerts"]
+        DISCORD["Discord bot<br/>Alerts"]
     end
 
     DS18B20 -- GPIO --> NODE
@@ -39,7 +39,7 @@ flowchart LR
     GW <-- "HTTP + WebSocket" --> CLOUD
     AI <--> CLOUD
     CLOUD <-- "HTTP + WebSocket" --> DASH
-    CLOUD --> LINE
+    GW -- "HTTPS" --> DISCORD
 ```
 
 - ระบบดีไซน์ dashboard: [docs/design/DESIGN.md](docs/design/DESIGN.md)
