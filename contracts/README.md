@@ -89,7 +89,8 @@ Everything the gateway says goes up through HTTP (one reliable path); the WebSoc
 | `telemetry` | One node sample. `boot`, `seq` and `uptime_s` are not forwarded. |
 | `tank_telemetry` | Tank water level and TDS, from the sensors wired to the gateway. |
 | `node_status` | A node went `online` / `offline`. |
-| `control_state` | Mode, pump and fan of this gateway. Latest `ts` wins. |
+| `control_state` | Mode, pump and fan of this gateway. Latest `ts` wins; every one is also kept as history. |
+| `alert` | A problem began or ended, or the gateway started. The gateway posts the same events to Discord itself. |
 | `result` | Answer to a downlink frame: `applied`, or `rejected` with an `error_code`. |
 
 **Downlink frames** ([`downlink-frame`](gateway-cloud/downlink-frame.schema.json)):

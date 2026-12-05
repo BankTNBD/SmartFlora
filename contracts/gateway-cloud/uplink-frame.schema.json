@@ -70,7 +70,7 @@
     },
     {
       "title": "control_state",
-      "description": "Full control state of this gateway. Sent on every change, and after the gateway has applied the config the cloud sends on connect. When two of these disagree the one with the later ts wins.",
+      "description": "Full control state of this gateway. Sent on every change, and after the gateway has applied the config the cloud sends on connect. When two of these disagree the one with the later ts wins. The cloud also keeps each one, as the history of the pump and fan.",
       "type": "object",
       "required": ["id", "type", "ts", "payload"],
       "additionalProperties": false,
@@ -90,6 +90,35 @@
               "description": "Present when the gateway forced the pump off or refused to switch it on. low_water: the tank is below the minimum level or the level is unknown. max_runtime: it reached the longest run allowed.",
               "enum": ["low_water", "max_runtime"]
             }
+          }
+        }
+      }
+    },
+    {
+      "title": "alert",
+      "description": "A problem the gateway noticed began (raised) or ended (cleared), or the gateway started. The same events are posted to Discord. Keys and numbers only: the UI writes the text.",
+      "type": "object",
+      "required": ["id", "type", "ts", "payload"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "$ref": "../common/common.schema.json#/$defs/uuid" },
+        "type": { "const": "alert" },
+        "ts": { "$ref": "../common/common.schema.json#/$defs/timestamp" },
+        "payload": {
+          "type": "object",
+          "required": ["kind", "state"],
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "description": "pot_offline: a node went away or stopped reporting. pot_low / pot_high: a pot's metric left its optimal range. pot_sensor: a node's sensor failed. water_low: the tank is low. tds_low / tds_high: the water quality is off. tank_sensor: a tank sensor failed. pump_max_runtime: the pump was stopped for running too long. gateway_started: the gateway service started.",
+              "enum": ["pot_offline", "pot_low", "pot_high", "pot_sensor", "water_low", "tds_low", "tds_high", "tank_sensor", "pump_max_runtime", "gateway_started"]
+            },
+            "state": { "enum": ["raised", "cleared"] },
+            "node_id": { "description": "The pot, for pot_* kinds.", "$ref": "../common/common.schema.json#/$defs/nodeId" },
+            "metric": { "description": "For pot_low and pot_high.", "enum": ["soil", "temp", "hum"] },
+            "sensor": { "description": "For pot_sensor and tank_sensor.", "enum": ["soil", "ds18b20", "dht22", "bh1750", "ultrasonic", "tds"] },
+            "value": { "description": "The reading when the event was reported.", "type": "number" },
+            "limit": { "description": "The bound it is compared with.", "type": "number" }
           }
         }
       }
