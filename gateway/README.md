@@ -3,7 +3,8 @@
 Mosquitto broker plus the gateway service. The service reads what the nodes publish
 ([`contracts/node-gateway`](../contracts/node-gateway)), drops duplicates and malformed messages, queues the rest in a
 SQLite outbox and writes it to Firestore. It also reads the water tank wired to the Pi (level and TDS) and switches the
-water pump and fan through a relay board, from the dashboard or by itself.
+water pump and fan through a relay board, from the dashboard or by itself. It watches for problems and
+[reports them](#alerts-discord-bot) to the dashboard and a Discord channel.
 
 | File | What |
 |---|---|
@@ -13,9 +14,10 @@ water pump and fan through a relay board, from the dashboard or by itself.
 | [`control.py`](control.py) | Pump and fan rules (manual and auto) and the safety limits |
 | [`hardware.py`](hardware.py) | Ultrasonic sensor, TDS through an ADS1115, relays; or a simulation of them |
 | [`cloud.py`](cloud.py) | Firestore listeners for the mode, plant settings and commands |
+| [`alerts.py`](alerts.py) | What counts as a problem, the alert history and the Discord bot |
 | [`setup-gateway.sh`](setup-gateway.sh), [`smartflora-gateway.service`](smartflora-gateway.service) | Venv, config skeleton, systemd unit |
 | [`config.example.toml`](config.example.toml) | Becomes `/etc/smartflora/gateway.toml` |
-| [`test_gateway.py`](test_gateway.py), [`test_station.py`](test_station.py) | `python -m unittest` (needs `paho-mqtt`) |
+| [`test_gateway.py`](test_gateway.py), [`test_station.py`](test_station.py), [`test_alerts.py`](test_alerts.py) | `python -m unittest` (needs `paho-mqtt`) |
 
 ## Firestore layout
 
@@ -26,6 +28,8 @@ to it. `gateway_id` is `gw-` plus the 12 hex digits of the Pi's MAC address, set
 |---|---|
 | `gateways/{gateway_id}` | `tank` (latest `ts`, `readings`, `faults`) and `control` (`ts`, `mode`, `pump`, `fan`, and `pump_reason` when the pump was forced off). `name`, `layout`, `positions` and `control_config` belong to the dashboard |
 | `gateways/{gateway_id}/tank_readings/{frame_id}` | One document per uploaded tank sample, for the history charts |
+| `gateways/{gateway_id}/control_history/{frame_id}` | Every change of mode, pump or fan (`ts`, `mode`, `pump`, `fan`, `pump_reason`) |
+| `gateways/{gateway_id}/alerts/{frame_id}` | Every alert (`ts`, `kind`, `state` `raised`/`cleared`, and `node_id`, `metric`, `sensor`, `value`, `limit` where they apply) |
 | `gateways/{gateway_id}/commands/{command_id}` | Written by the dashboard (`actuator`, `state`, `ts`, `ttl_s`); the gateway adds `result` (`ts`, `status`, `error_code`) |
 | `gateways/{gateway_id}/nodes/{node_id}` | One document per node (one pot): `latest` (`ts`, `node_id`, `readings`, `faults`; replaced whole each time) and `status` (`state`, `ts`). Its `config` (name, plant, optimal ranges) belongs to the dashboard |
 | `gateways/{gateway_id}/nodes/{node_id}/camera/latest` | The pot's newest picture from its ESP32-CAM: `ts`, `node_id`, `jpeg` (bytes, replaced each time; written directly, not through the outbox) |
@@ -84,6 +88,55 @@ memory). Remove the `[hardware]` section to run the gateway without any of this.
 **Against the Firebase emulator** (no service account key needed): start the emulators (see
 [`dashboard/web/README.md`](../dashboard/web/README.md)), then run
 `FIRESTORE_EMULATOR_HOST=127.0.0.1:8080 python gateway.py my-config.toml` with `driver = "simulate"`.
+
+## Alerts (Discord bot)
+
+Every 5 s [`alerts.py`](alerts.py) checks what the gateway holds. A problem that lasts `hold_s` (60 s) is reported once,
+and once more when it has been gone as long. Each report goes to the dashboard's alert history and, if configured, to a
+Discord channel.
+
+| Alert | When |
+|---|---|
+| Pot offline | Its node said goodbye (Last Will), or has sent nothing for 2 minutes |
+| Pot too low / high | A metric in `metrics` (soil moisture and air temperature by default) is outside the pot's optimal range. Needs `[hardware]`, which is what reads the pots' settings from the cloud |
+| Sensor failed | A pot or tank sensor reads `null` |
+| Tank low | Water level under `low_water_pct` (20 %) |
+| Water quality | TDS above `tds_max_ppm` (1500) or under `tds_min_ppm` (off) |
+| Pump stopped | It reached `pump_max_on_s` (reported at once) |
+| Gateway started | The service started, e.g. after a power cut |
+
+The same problem is not reported again within `repeat_s` (30 min); one that comes back sooner is reported if it is still
+there when that time has passed. Archived pots are ignored. Without internet, Discord messages wait in the outbox
+database (up to 50, for a day) and are sent in order afterwards.
+
+**Set up the bot** (once):
+
+1. [discord.com/developers/applications](https://discord.com/developers/applications) → *New Application* → *Bot* →
+   *Reset Token*, and copy the token. It lets anyone act as the bot: keep it only in `gateway.toml`, never in git or chat.
+2. *OAuth2* → *URL Generator*: scope `bot`, permissions *View Channels* and *Send Messages*. Open the generated URL and
+   add the bot to your server.
+3. In Discord turn on *Settings → Advanced → Developer Mode*, right-click the channel → *Copy Channel ID*. For a private
+   channel, also add the bot to it.
+4. Add to `/etc/smartflora/gateway.toml`:
+
+   ```toml
+   [discord]
+   bot_token = "..."
+   channel_id = "..."
+   ```
+
+5. Send a test message from the `gateway` folder, then restart the service:
+
+   ```bash
+   .venv/bin/python alerts.py /etc/smartflora/gateway.toml
+   ```
+
+   ```bash
+   sudo systemctl restart smartflora-gateway
+   ```
+
+The thresholds are in the `[alerts]` section of [`config.example.toml`](config.example.toml). The bot only posts; it does
+not read messages or take commands.
 
 ## Setup on the Pi
 

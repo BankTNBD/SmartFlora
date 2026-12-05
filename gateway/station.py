@@ -27,6 +27,7 @@ class Station:
         self.upload_interval = upload_interval_s
         self.sampled = self.uploaded = float("-inf")
         self.reported = None  # the last control_state queued
+        self.tank = None  # (monotonic time, readings) of the last tank sample, for the alerts
         self.pots = self.outbox.load("pots") or {}
         self.types = self.outbox.load("types") or {}
         self.handled = set()  # ids of commands already answered
@@ -88,12 +89,18 @@ class Station:
                 ts = self.gateway.now()
                 readings, faults = read_tank(self.sensors, self.tank_cfg)
                 self.controller.set_level(readings["water_level_pct"])
+                self.tank = (now, readings)
                 if now - self.uploaded >= self.upload_interval:
                     self.uploaded = now
                     self.outbox.add(self.gateway._frame("tank_telemetry", ts, {"readings": readings, "faults": faults}))
             latest, offline = self.gateway.node_readings()
             self.controller.tick(climate(latest, offline, self.pots, self.types, now))
             self.report()
+
+    def snapshot(self):
+        """What the alerts look at, taken consistently from another thread."""
+        with self.lock:
+            return {"tank": self.tank, "control": self.controller.snapshot(), "pots": self.pots, "types": self.types}
 
     def run(self, stop):
         while not stop.wait(1):

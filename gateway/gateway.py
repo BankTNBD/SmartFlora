@@ -3,6 +3,7 @@
 MQTT (node -> gateway, contracts/node-gateway) -> validate -> de-duplicate -> persistent outbox -> Firestore.
 With a [hardware] section in the config it also runs the greenhouse station (station.py): the tank sensors and the pump
 and fan relays wired to the Pi, controlled from the dashboard.
+It watches for problems and reports them to the dashboard and a Discord channel (alerts.py).
 The outbox holds uplink frames in the contracts/gateway-cloud/uplink-frame shape. A frame leaves it only after
 Firestore accepted the write, and each frame's id is its Firestore document id, so retries are idempotent.
 """
@@ -243,7 +244,8 @@ class FirestoreSink:
     gateways/{gateway_id}/nodes/{node_id}/readings/{frame_id}.
 
     The station's frames go to gateways/{gateway_id} (`tank`, `control`), its history to .../tank_readings/{frame_id}
-    and a command's `result` to .../commands/{command_id}.
+    and a command's `result` to .../commands/{command_id}. Every control state is also kept in .../control_history and
+    every alert in .../alerts.
 
     A gateway is the grouping unit (one greenhouse) and a node is one pot. The gateway only ever writes `latest` and
     `status` on a node document and `tank` and `control` on its own, which it otherwise creates empty: `name`, `layout`,
@@ -279,7 +281,11 @@ class FirestoreSink:
                 batch.set(self.gateway, {"tank": data}, merge=["tank"])
                 continue
             if f["type"] == "control_state":
+                batch.set(self.gateway.collection("control_history").document(f["id"]), {"ts": ts, **p})
                 batch.set(self.gateway, {"control": {"ts": ts, **p}}, merge=["control"])
+                continue
+            if f["type"] == "alert":
+                batch.set(self.gateway.collection("alerts").document(f["id"]), {"ts": ts, **p})
                 continue
             if f["type"] == "result":
                 result = {"ts": ts, **{k: v for k, v in p.items() if k != "ref"}}
@@ -350,6 +356,8 @@ def image_forever(gateway, sink, stop):
 
 
 def main(config_path):
+    import alerts
+
     with open(config_path, "rb") as f:
         cfg = tomllib.load(f)
     gateway_id = cfg.get("gateway_id", "")
@@ -389,6 +397,7 @@ def main(config_path):
 
     stop = threading.Event()
     threading.Thread(target=image_forever, args=(gateway, sink, stop), daemon=True).start()
+    threading.Thread(target=alerts.build(cfg, gateway, station).run, args=(stop,), daemon=True).start()
     signal.signal(signal.SIGTERM, lambda *_: stop.set())
     signal.signal(signal.SIGINT, lambda *_: stop.set())
     watches = []
