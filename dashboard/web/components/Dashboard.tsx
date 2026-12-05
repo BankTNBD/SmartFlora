@@ -299,7 +299,7 @@ export default function Dashboard({ user, initialPotId = null }: { user: User; i
           {METRICS.map((m) => (
             <HistoryChart
               key={m.k} points={series[m.k]} range={rangeOf(pot, m.k)} unit={m.unit} locale={loc}
-              fmt={(v) => fmt(m, v)} label={t("m_" + m.k)} empty={t("hist_none")}
+              fmt={(v) => fmt(m, v)} label={t("m_" + m.k)} empty={t("hist_none")} t={t}
             />
           ))}
         </div>

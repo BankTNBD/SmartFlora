@@ -47,6 +47,7 @@ const th = {
   err_not_manual_mode: "สั่งงานไม่ได้ เพราะ gateway อยู่ในโหมดอัตโนมัติ", err_expired: "คำสั่งไปถึง gateway ช้าเกินไป จึงถูกยกเลิก", err_low_water: "เปิดปั๊มไม่ได้ เพราะน้ำในถังต่ำหรืออ่านระดับไม่ได้", err_actuator_fault: "สั่งรีเลย์ไม่สำเร็จ ตรวจสอบอุปกรณ์", err_timeout: "gateway ไม่ตอบกลับคำสั่ง ({a})",
   sensor_ultrasonic: "เซนเซอร์ระดับน้ำ", sensor_tds: "เซนเซอร์ TDS", code_no_response: "ไม่ตอบสนอง", code_out_of_range: "ค่าอยู่นอกช่วง", code_disconnected: "ไม่ได้เชื่อมต่อ",
   st_history: "ประวัติถังน้ำ",
+  ch_stats: "ต่ำสุด {min} · เฉลี่ย {avg} · สูงสุด {max}", ch_in_range: "อยู่ในช่วง {p}% ของจุดข้อมูล",
   no_access_title: "บัญชีนี้ไม่ได้รับอนุญาต", no_access_desc: "บัญชี {email} ไม่อยู่ในรายชื่อผู้ใช้ที่อนุญาต โปรดติดต่อผู้ดูแลระบบเพื่อขอสิทธิ์ หรือออกจากระบบแล้วใช้บัญชีอื่น",
 };
 const en: typeof th = {
@@ -97,6 +98,7 @@ const en: typeof th = {
   err_not_manual_mode: "Not switched: the gateway is in auto mode", err_expired: "The command reached the gateway too late and was dropped", err_low_water: "The pump was not started: the tank is low or its level cannot be read", err_actuator_fault: "The relay could not be switched. Check the device", err_timeout: "The gateway did not answer the command ({a})",
   sensor_ultrasonic: "Level sensor", sensor_tds: "TDS sensor", code_no_response: "no response", code_out_of_range: "out of range", code_disconnected: "not connected",
   st_history: "Tank history",
+  ch_stats: "Min {min} · average {avg} · max {max}", ch_in_range: "{p}% of samples in range",
   no_access_title: "This account is not allowed", no_access_desc: "{email} is not on the list of allowed users. Ask an administrator for access, or sign out and use another account.",
 };
 

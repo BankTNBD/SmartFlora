@@ -5,6 +5,7 @@ Thai and English. **One gateway is one greenhouse and one sensor node is one pot
 plant and optimal ranges, see the history of its sensors, and drag pots into order; everything is saved in Firestore.
 Access is Google sign-in plus an allowlist, enforced by the Firestore rules. Each greenhouse also shows its water tank (level and TDS, from sensors wired to the gateway) and
 switches its water pump and fan, by hand or in the gateway's auto mode (see [`gateway/README.md`](../../gateway/README.md)).
+Point at or touch a history chart to read a sample.
 
 ## Data
 

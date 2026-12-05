@@ -167,8 +167,8 @@ function TankHistory({ gatewayId, lang, now }: { gatewayId: string; lang: Lang; 
           {(Object.keys(WINDOWS) as WindowKey[]).map((k) => <ToggleGroupItem key={k} value={k}>{t("hist_" + k)}</ToggleGroupItem>)}
         </ToggleGroup>
         <div className="grid gap-3.5 md:grid-cols-2">
-          <HistoryChart points={series("water_level_pct")} unit="%" locale={localeOf(lang)} fmt={(v) => v.toFixed(0)} label={t("st_water")} empty={t("hist_none")} />
-          <HistoryChart points={series("water_tds_ppm")} unit="ppm" locale={localeOf(lang)} fmt={(v) => v.toFixed(0)} label={t("st_tds")} empty={t("hist_none")} />
+          <HistoryChart points={series("water_level_pct")} unit="%" locale={localeOf(lang)} fmt={(v) => v.toFixed(0)} label={t("st_water")} empty={t("hist_none")} t={t} />
+          <HistoryChart points={series("water_tds_ppm")} unit="ppm" locale={localeOf(lang)} fmt={(v) => v.toFixed(0)} label={t("st_tds")} empty={t("hist_none")} t={t} />
         </div>
       </CollapsibleContent>
     </Collapsible>
