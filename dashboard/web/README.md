@@ -5,13 +5,15 @@ Thai and English. **One gateway is one greenhouse and one sensor node is one pot
 plant and optimal ranges, see the history of its sensors, and drag pots into order; everything is saved in Firestore.
 Access is Google sign-in plus an allowlist, enforced by the Firestore rules. Each greenhouse also shows its water tank (level and TDS, from sensors wired to the gateway) and
 switches its water pump and fan, by hand or in the gateway's auto mode (see [`gateway/README.md`](../../gateway/README.md)).
+It shows since when the pump and fan have been on or off, a timeline of when they ran, and the history of the
+gateway's alerts (the same ones its Discord bot posts). Point at or touch a history chart to read a sample.
 
 ## Data
 
 Written by the gateway service ([`gateway/README.md`](../../gateway/README.md)), read-only here:
 `gateways/{gateway_id}/nodes/{node_id}` fields `latest` and `status`, and the history
 `gateways/{gateway_id}/nodes/{node_id}/readings/{id}`; on the gateway document `tank` and `control`, with the history
-`gateways/{gateway_id}/tank_readings/{id}`.
+`gateways/{gateway_id}/tank_readings/{id}`, `.../control_history/{id}` and `.../alerts/{id}`.
 
 Written by the dashboard (and the only fields the Firestore rules let it change):
 `gateways/{gateway_id}` fields `name`, `layout` (node ids in display order) and `positions` (node id to `[x, z]` on the
@@ -40,7 +42,8 @@ not in components. Add components with `npx shadcn@latest add <name>`.
 3. **Allowlist.** Firestore console → create the collection `allowed_users` and one document per person whose
    **document id is their lower-case Google email** (any field, e.g. `name`). Do this before step 4, or nobody gets in.
 4. **Rules.** Publish [`cloud/firestore.rules`](../../cloud/firestore.rules) (Firestore → Rules, or
-   `firebase deploy --only firestore:rules` from `cloud/`).
+   `firebase deploy --only firestore:rules` from `cloud/`). Publish them again after an update that changes them, or the new
+   parts of the page report that they cannot be read.
 
 ## Run
 

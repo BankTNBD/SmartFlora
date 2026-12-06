@@ -64,6 +64,30 @@
     "payload": { "mode": "manual", "pump": "on", "fan": "off" }
   },
   {
+    "id": "c6a1f7e3-8b24-4d9a-a05f-3e7d9c2b4a13",
+    "type": "alert",
+    "ts": "2026-11-15T03:30:00Z",
+    "payload": { "kind": "pot_low", "state": "raised", "node_id": "node-a4cf12b07e10", "metric": "soil", "value": 41.5, "limit": 55 }
+  },
+  {
+    "id": "1b9d4c60-2f8e-4a17-9c3b-6e0a5d7f8b14",
+    "type": "alert",
+    "ts": "2026-11-15T03:41:00Z",
+    "payload": { "kind": "water_low", "state": "cleared", "value": 63, "limit": 20 }
+  },
+  {
+    "id": "8c2e5a17-4b9d-4f60-a1c8-3d7f0e6b2a15",
+    "type": "alert",
+    "ts": "2026-11-15T03:45:00Z",
+    "payload": { "kind": "ai_advice", "state": "raised", "watering": "more", "ventilation": "same", "watering_confidence": 0.82, "ventilation_confidence": 0.74 }
+  },
+  {
+    "id": "2f7b9c14-5e3a-4d86-b0c9-8a1f4e6d3b27",
+    "type": "alert",
+    "ts": "2026-11-15T03:50:00Z",
+    "payload": { "kind": "emergency_stop", "state": "raised" }
+  },
+  {
     "id": "b83f1e60-2d9c-4b7a-90e5-6c4a8d1f3b05",
     "type": "result",
     "ts": "2026-11-15T03:21:05Z",

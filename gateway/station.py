@@ -27,6 +27,7 @@ class Station:
         self.upload_interval = upload_interval_s
         self.sampled = self.uploaded = float("-inf")
         self.reported = None  # the last control_state queued
+        self.tank = None  # (monotonic time, readings) of the last tank sample, for the alerts
         self.pots = self.outbox.load("pots") or {}
         self.types = self.outbox.load("types") or {}
         self.handled = set()  # ids of commands already answered
@@ -34,6 +35,15 @@ class Station:
         mode = self.outbox.load("mode")
         if mode:
             controller.set_mode(mode)
+        controller.set_safety(*gateway.node_safety())  # a stop from before the restart
+
+    def apply_safety(self):
+        """The nodes' emergency stop and float switch to the controller, then up to the dashboard."""
+        # Read inside the controller's lock, so that of two threads the later one cannot apply the older state. Not
+        # inside this station's lock: the relays must not wait for a tank sample.
+        with self.controller.lock:
+            self.controller.set_safety(*self.gateway.node_safety())
+        self.report()
 
     def set_mode(self, mode):
         with self.lock:
@@ -88,12 +98,20 @@ class Station:
                 ts = self.gateway.now()
                 readings, faults = read_tank(self.sensors, self.tank_cfg)
                 self.controller.set_level(readings["water_level_pct"])
+                self.tank = (now, readings)
                 if now - self.uploaded >= self.upload_interval:
                     self.uploaded = now
                     self.outbox.add(self.gateway._frame("tank_telemetry", ts, {"readings": readings, "faults": faults}))
+            with self.controller.lock:
+                self.controller.set_safety(*self.gateway.node_safety())
             latest, offline = self.gateway.node_readings()
             self.controller.tick(climate(latest, offline, self.pots, self.types, now))
             self.report()
+
+    def snapshot(self):
+        """What the alerts look at, taken consistently from another thread."""
+        with self.lock:
+            return {"tank": self.tank, "control": self.controller.snapshot(), "pots": self.pots, "types": self.types}
 
     def run(self, stop):
         while not stop.wait(1):

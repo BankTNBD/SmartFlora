@@ -9,10 +9,12 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/component
 import { Switch } from "@/components/ui/switch";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { newCommandId, saveMode, sendCommand } from "@/lib/actions";
-import { type Greenhouse, useCommands, useTankHistory } from "@/lib/farm";
+import { type Greenhouse, useCommands, useControlHistory, useTankHistory } from "@/lib/farm";
+import { sinceOf } from "@/lib/history";
 import { localeOf, translate, type Lang } from "@/lib/i18n";
 import { ACTUATORS, COMMAND_TTL_S, isMode, LOW_WATER_PCT, stationOnline, type Actuator } from "@/lib/station";
 import { cn } from "@/lib/utils";
+import ActuatorHistory from "./ActuatorHistory";
 import HistoryChart from "./HistoryChart";
 
 const WINDOWS = { "1h": 3_600_000, "6h": 21_600_000, "24h": 86_400_000 } as const;
@@ -35,6 +37,7 @@ export default function StationPanel({ gh, lang, now }: Props) {
   const { tank, control, desiredMode } = gh;
   const online = stationOnline(tank, control, now);
   const commands = useCommands(gh.id);
+  const history = useControlHistory(gh.id);
   const [waiting, setWaiting] = useState<Partial<Record<Actuator, string>>>({}); // actuator -> command awaiting an answer
   const answered = useRef(new Set<string>());
   const mine = useRef(new Map<string, ReturnType<typeof setTimeout>>()); // commands sent from here, with their timeout
@@ -124,9 +127,14 @@ export default function StationPanel({ gh, lang, now }: Props) {
                 </div>
                 {ACTUATORS.map((a) => {
                   const Icon = ICON[a], on = !!control?.[a], busy = pending(a);
+                  // Only when the history agrees with the state shown: the two documents arrive separately.
+                  const since = online && history.states.at(-1)?.[a] === on ? sinceOf(history.states, a) : null;
                   return (
                     <div key={a} className="flex items-center justify-between gap-2">
-                      <label htmlFor={`${gh.id}-${a}`} className="flex items-center gap-2 text-sm"><Icon className={cn("size-4", online && on ? "text-primary" : "text-muted-foreground")} />{t("act_" + a)}</label>
+                      <div>
+                        <label htmlFor={`${gh.id}-${a}`} className="flex items-center gap-2 text-sm"><Icon className={cn("size-4", online && on ? "text-primary" : "text-muted-foreground")} />{t("act_" + a)}</label>
+                        {since && <div className="pl-6 text-xs text-muted-foreground">{t(on ? "act_since_on" : "act_since_off", { t: since.toLocaleTimeString(loc) })}</div>}
+                      </div>
                       <div className="flex items-center gap-2">
                         <span className="text-xs text-muted-foreground" role="status">{busy ? t("st_sending") : online && control ? (on ? t("st_on") : t("st_off")) : "—"}</span>
                         <Switch id={`${gh.id}-${a}`} checked={online && on} disabled={!online || !control || control.mode !== "manual" || mode !== "manual" || busy} onCheckedChange={(v) => send(a, v)} />
@@ -140,6 +148,7 @@ export default function StationPanel({ gh, lang, now }: Props) {
               </CardContent>
             </Card>
           </div>
+          <ActuatorHistory states={history.states} error={history.error} until={online ? now : Math.max(tank?.ts.getTime() ?? 0, control?.ts.getTime() ?? 0)} lang={lang} />
           <TankHistory gatewayId={gh.id} lang={lang} now={now} />
         </>
       )}
@@ -167,8 +176,8 @@ function TankHistory({ gatewayId, lang, now }: { gatewayId: string; lang: Lang; 
           {(Object.keys(WINDOWS) as WindowKey[]).map((k) => <ToggleGroupItem key={k} value={k}>{t("hist_" + k)}</ToggleGroupItem>)}
         </ToggleGroup>
         <div className="grid gap-3.5 md:grid-cols-2">
-          <HistoryChart points={series("water_level_pct")} unit="%" locale={localeOf(lang)} fmt={(v) => v.toFixed(0)} label={t("st_water")} empty={t("hist_none")} />
-          <HistoryChart points={series("water_tds_ppm")} unit="ppm" locale={localeOf(lang)} fmt={(v) => v.toFixed(0)} label={t("st_tds")} empty={t("hist_none")} />
+          <HistoryChart points={series("water_level_pct")} unit="%" locale={localeOf(lang)} fmt={(v) => v.toFixed(0)} label={t("st_water")} empty={t("hist_none")} t={t} />
+          <HistoryChart points={series("water_tds_ppm")} unit="ppm" locale={localeOf(lang)} fmt={(v) => v.toFixed(0)} label={t("st_tds")} empty={t("hist_none")} t={t} />
         </div>
       </CollapsibleContent>
     </Collapsible>

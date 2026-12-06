@@ -50,3 +50,26 @@ telemetry_interval_s = 30
 # At most one picture per pot camera is uploaded this often (1 write each; the newest replaces the last one).
 # 60 s is 1,440 writes/day per camera.
 image_interval_s = 60
+
+# AI advice for auto mode (ai.py): remove the # signs to turn it on. The Gemini API key does not go here but in
+# /etc/smartflora/ai.env as GEMINI_API_KEY=... (README). Needs [hardware].
+#[ai]
+#model = "gemini-decision-1"
+#interval_s = 1800 # how often the model is asked (at least 60); its advice lasts two intervals
+#min_confidence = 0.6 # a less sure answer counts as "same", the normal rules
+
+# What counts as a problem. Alerts go to the dashboard's history and, with [discord] below, to a Discord channel. All of
+# these are the defaults, so the section can be left out.
+[alerts]
+hold_s = 60 # a problem (and its end) must last this long before it is reported
+repeat_s = 1800 # the same problem is not reported again within this time
+metrics = ["soil", "temp"] # pot metrics checked against the optimal ranges: "soil", "temp", "hum"
+low_water_pct = 20 # tank level
+tds_min_ppm = 0 # water quality; 0 turns a bound off
+tds_max_ppm = 1500
+
+# The Discord bot that posts the alerts (setup: README). Remove the # signs and fill in both. The token lets anyone act
+# as the bot: keep it in this file only.
+#[discord]
+#bot_token = ""
+#channel_id = "" # in quotes

@@ -3,3 +3,5 @@ google-cloud-firestore>=2.16,<3
 # The tank sensors and relays (GPIO also needs the system package python3-lgpio, see setup-gateway.sh)
 gpiozero>=2.0,<3
 smbus2>=0.4,<1
+# AI advice (ai.py), used only with [ai] in the config
+google-genai>=3.2,<4

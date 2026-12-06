@@ -2,6 +2,7 @@
 import { Bytes, collection, doc, limit, onSnapshot, orderBy, query, Timestamp, where, type DocumentData } from "firebase/firestore";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { db } from "./firebase";
+import { toAlert, type AlertEntry } from "./history";
 import { METRICS, validRange, type MetricKey, type Ranges } from "./model";
 import { toPos, type Pos } from "./layout";
 import { buildCatalog, DEFAULT_SPECIES, defaultRanges, toPlantTypeDoc, type PlantTypeDoc } from "./plants";
@@ -218,6 +219,53 @@ export function useCommands(gatewayId: string) {
     [gatewayId],
   );
   return commands;
+}
+
+/** The pump and fan's past states, oldest first: one per change, the newest 500. */
+export function useControlHistory(gatewayId: string) {
+  const [state, setState] = useState<{ key: string; states: Control[]; error: FarmError | null }>({ key: "", states: [], error: null });
+  useEffect(
+    () =>
+      onSnapshot(
+        query(collection(db, "gateways", gatewayId, "control_history"), orderBy("ts", "desc"), limit(500)),
+        (snap) => setState({ key: gatewayId, states: snap.docs.flatMap((d) => toControl(d.data()) ?? []).reverse(), error: null }),
+        (e) => setState({ key: gatewayId, states: [], error: toError(e) }),
+      ),
+    [gatewayId],
+  );
+  return state.key === gatewayId ? state : { key: gatewayId, states: [], error: null };
+}
+
+const ALERT_LIMIT = 30;
+
+export type GatewayAlert = AlertEntry & { gateway: string };
+
+/** The newest alerts the given greenhouses' gateways recorded, newest first. */
+export function useAlertHistory(gatewayIds: string[]) {
+  const [byGateway, setByGateway] = useState<Record<string, GatewayAlert[]>>({});
+  const [error, setError] = useState<FarmError | null>(null);
+  const key = gatewayIds.join(",");
+
+  useEffect(() => {
+    const unsubs = (key ? key.split(",") : []).map((gw) =>
+      onSnapshot(
+        query(collection(db, "gateways", gw, "alerts"), orderBy("ts", "desc"), limit(ALERT_LIMIT)),
+        (snap) => {
+          const list = snap.docs.flatMap((d) => {
+            const a = toAlert(d.id, d.data());
+            return a ? [{ ...a, gateway: gw }] : [];
+          });
+          setError(null);
+          setByGateway((old) => ({ ...old, [gw]: list }));
+        },
+        (e) => setError(toError(e)),
+      ),
+    );
+    return () => unsubs.forEach((u) => u());
+  }, [key]);
+
+  const alerts = useMemo(() => Object.values(byGateway).flat().sort((a, b) => b.ts.getTime() - a.ts.getTime()).slice(0, ALERT_LIMIT), [byGateway]);
+  return { alerts, error };
 }
 
 /** A pot's newest picture, from its own ESP32-CAM. */

@@ -12,7 +12,7 @@ import hardware
 from control import Climate, Controller, climate, pot_range
 from hardware import SensorError, SimulatedRelays, level_from_distance, read_tank, tds_from_voltage
 from station import Station
-from test_gateway import NODE, FakeDb, FakeSink, telemetry
+from test_gateway import NODE, SAFETY_TOPIC, FakeDb, FakeSink, switches, telemetry
 
 TANK = {"empty_distance_cm": 40.0, "full_distance_cm": 8.0, "sample_interval_s": 5}
 CFG = {"default_mode": "manual", "min_water_level_pct": 10, "pump_max_on_s": 60, "pump_pulse_s": 10, "pump_rest_s": 120}
@@ -260,6 +260,138 @@ class AutoTest(unittest.TestCase):
         self.assertFalse(self.c.relays.state["fan"])
 
 
+class AdviceTest(unittest.TestCase):
+    def setUp(self):
+        self.clock = Clock()
+        self.c = controller(self.clock, default_mode="auto")
+
+    def pumps_at(self, soil, advice, low=55, high=75):
+        c = controller(self.clock, default_mode="auto")
+        c.advise(advice, "same", 600)
+        c.tick(Climate(soil=soil, soil_low=low, soil_high=high))
+        return c.relays.state["pump"]
+
+    def test_watering_advice_moves_the_pump_threshold(self):
+        self.assertEqual([self.pumps_at(57, a) for a in ("less", "same", "more")], [False, True, True])
+        self.assertEqual([self.pumps_at(63, a) for a in ("less", "same", "more")], [False, False, True])
+        self.assertTrue(self.pumps_at(54, "less"))  # below the optimal range it still waters
+
+    def test_more_water_never_aims_above_the_middle_of_a_narrow_range(self):
+        self.assertFalse(self.pumps_at(62, "more", low=55, high=67))  # middle: 61
+        self.assertTrue(self.pumps_at(60.5, "more", low=55, high=67))
+        self.assertTrue(self.pumps_at(59.5, "more", low=55, high=57))  # a range narrower than the normal margin
+
+    def test_ventilation_advice_moves_the_fan_thresholds(self):
+        warm = Climate(temp=27.5, temp_high=30, hum=60, hum_high=75)
+        self.c.tick(warm)
+        self.assertFalse(self.c.relays.state["fan"])
+        self.c.advise("same", "more", 600)
+        self.c.tick(warm)
+        self.assertTrue(self.c.relays.state["fan"])
+        self.c.set_mode("manual")
+        self.c.set_mode("auto")
+        self.c.advise("same", "less", 600)
+        self.c.tick(Climate(temp=29.8, temp_high=30, hum=74, hum_high=75))
+        self.assertFalse(self.c.relays.state["fan"])
+
+    def test_advice_runs_out(self):
+        self.c.advise("more", "less", 100)
+        self.assertEqual(self.c.advice(), {"pump": "more", "fan": "less"})
+        self.clock.t += 100
+        self.assertEqual(self.c.advice(), {"pump": "same", "fan": "same"})
+        self.c.set_level(50)
+        self.c.tick(Climate(soil=63, soil_low=55, soil_high=75))
+        self.assertFalse(self.c.relays.state["pump"])
+
+    def test_safety_rules_outrank_the_advice(self):
+        self.c.advise("more", "same", 10_000)
+        self.c.set_level(5)
+        self.c.tick(DRY)
+        self.assertFalse(self.c.relays.state["pump"])
+        self.assertEqual(self.c.snapshot()["pump_reason"], "low_water")
+
+    def test_advice_does_not_switch_anything_in_manual_mode(self):
+        c = controller(self.clock)
+        c.advise("more", "more", 600)
+        c.tick(Climate(soil=10, soil_low=55, temp=40, temp_high=30))
+        self.assertEqual(c.relays.state, {"pump": False, "fan": False})
+
+    def test_unknown_advice_is_refused(self):
+        with self.assertRaises(ValueError):
+            self.c.advise("lots", "same", 60)
+
+
+class EmergencyStopTest(unittest.TestCase):
+    def setUp(self):
+        self.clock = Clock()
+        self.relays = SimulatedRelays()
+        self.c = controller(self.clock, relays=self.relays)
+
+    def on(self):
+        return (self.relays.state["pump"], self.relays.state["fan"])
+
+    def test_stops_both_at_once_and_refuses_to_switch_on(self):
+        self.c.command("pump", True)
+        self.c.command("fan", True)
+        self.c.set_safety(True, False)  # no tick needed
+        self.assertEqual(self.on(), (False, False))
+        self.assertEqual(self.c.command("pump", True), "emergency_stop")
+        self.assertEqual(self.c.command("fan", True), "emergency_stop")
+        self.assertIsNone(self.c.command("fan", False))
+        self.assertEqual(self.c.snapshot()["pump_reason"], "emergency_stop")
+        self.c.set_mode("auto")  # changing the mode does not release it
+        self.c.set_mode("manual")
+        self.assertEqual(self.c.command("pump", True), "emergency_stop")
+        self.c.set_safety(False, False)
+        self.assertEqual(self.on(), (False, False))  # releasing starts nothing
+        self.assertNotIn("pump_reason", self.c.snapshot())
+        self.assertIsNone(self.c.command("pump", True))
+
+    def test_auto_mode_waits_for_the_release(self):
+        dry_and_hot = Climate(soil=10, soil_low=55, temp=40, temp_high=30, soil_high=75)
+        self.c.set_mode("auto")
+        self.c.set_safety(True, False)
+        self.c.tick(dry_and_hot)
+        self.assertEqual(self.on(), (False, False))
+        self.c.set_safety(False, False)
+        self.c.tick(dry_and_hot)
+        self.assertEqual(self.on(), (True, True))
+
+    def test_float_switch_stops_the_pump_only(self):
+        self.c.command("pump", True)
+        self.c.command("fan", True)
+        self.c.set_safety(False, True)
+        self.assertEqual(self.on(), (False, True))
+        self.assertEqual(self.c.command("pump", True), "low_water")  # although the tank sensor reads 50 %
+        self.assertEqual(self.c.snapshot()["pump_reason"], "low_water")
+        self.c.set_safety(False, False)
+        self.assertIsNone(self.c.command("pump", True))
+
+    def test_float_switch_counts_even_without_a_required_level_sensor(self):
+        c = controller(self.clock, level=None, require_water_level=False)
+        c.set_safety(False, True)
+        self.assertEqual(c.command("pump", True), "low_water")
+
+    def test_a_relay_that_would_not_switch_off_is_tried_again(self):
+        class Stuck(SimulatedRelays):
+            stuck = True
+
+            def set(self, actuator, on):
+                if self.stuck and not on and self.state[actuator]:
+                    raise OSError("stuck")
+                super().set(actuator, on)
+
+        relays = Stuck()
+        c = controller(self.clock, relays=relays)
+        c.command("pump", True)
+        with self.assertLogs("control", "ERROR"):
+            c.set_safety(True, False)
+        self.assertTrue(relays.state["pump"])
+        relays.stuck = False
+        c.tick()
+        self.assertFalse(relays.state["pump"])
+
+
 class ClimateTest(unittest.TestCase):
     def test_pot_range_prefers_own_then_saved_type_then_builtin(self):
         types = {"Basil": {"ranges": {"soil": [10, 20]}}, "mint": {"ranges": {"soil": [30, 40]}}}
@@ -275,7 +407,7 @@ class ClimateTest(unittest.TestCase):
         latest = {"a": (100, r(40)), "b": (100, r(60)), "old": (-100, r(0)), "gone": (100, r(0)), "hidden": (100, r(0))}
         pots = {"b": {"plant": "Lettuce"}, "hidden": {"archived": True}}
         c = climate(latest, {"gone"}, pots, {}, now=110)
-        self.assertEqual((c.soil, c.soil_low), (50, 57.5))  # (40+60)/2 and (55+60)/2
+        self.assertEqual((c.soil, c.soil_low, c.soil_high), (50, 57.5, 77.5))  # (40+60)/2, (55+60)/2, (75+80)/2
         self.assertIsNone(c.temp)
 
 
@@ -364,6 +496,38 @@ class StationTest(unittest.TestCase):
         self.station.close()
         self.assertEqual(self.station.controller.relays.state, {"pump": False, "fan": False})
         self.assertEqual(self.frames("control_state")[-1]["payload"]["fan"], "off")
+
+
+class StationSafetyTest(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.dir.cleanup)
+        self.outbox = gw.Outbox(os.path.join(self.dir.name, "o.db"))
+        self.g = gw.Gateway(self.outbox, interval_s=30)
+
+    def make(self):
+        clock = Clock()
+        self.relays = SimulatedRelays()
+        station = Station(self.g, controller(clock, relays=self.relays), FakeSensors(), TANK, 30)
+        self.g.on_safety = station.apply_safety
+        return station
+
+    def states(self):
+        return [f["payload"] for f in self.outbox.batch()[1] if f["type"] == "control_state"]
+
+    def test_a_message_switches_off_and_reports_before_the_next_step(self):
+        station = self.make()
+        station.controller.command("pump", True)
+        self.g.handle(SAFETY_TOPIC, switches(estop=True))
+        self.assertFalse(self.relays.state["pump"])
+        self.assertEqual(self.states()[-1], {"mode": "manual", "pump": "off", "fan": "off", "pump_reason": "emergency_stop"})
+        self.g.handle(SAFETY_TOPIC, switches())
+        self.assertEqual(self.states()[-1], {"mode": "manual", "pump": "off", "fan": "off"})
+
+    def test_a_stop_holds_from_the_start_after_a_restart(self):
+        self.g.handle(SAFETY_TOPIC, switches(estop=True))
+        self.g = gw.Gateway(self.outbox, interval_s=30)
+        self.assertEqual(self.make().controller.command("pump", True), "emergency_stop")
 
 
 class StationSinkTest(unittest.TestCase):

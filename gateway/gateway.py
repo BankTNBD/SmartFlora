@@ -1,8 +1,13 @@
 """SmartFlora gateway service.
 
 MQTT (node -> gateway, contracts/node-gateway) -> validate -> de-duplicate -> persistent outbox -> Firestore.
+Each telemetry message is answered with an ack once its sample is in the outbox's database; the node keeps the sample
+and sends it again until then.
+A node's emergency stop and float switch (…/safety) reach the pump and fan the moment they arrive.
 With a [hardware] section in the config it also runs the greenhouse station (station.py): the tank sensors and the pump
 and fan relays wired to the Pi, controlled from the dashboard.
+It watches for problems and reports them to the dashboard and a Discord channel (alerts.py), and with [ai] in the
+config an AI model advises the station's auto mode (ai.py).
 The outbox holds uplink frames in the contracts/gateway-cloud/uplink-frame shape. A frame leaves it only after
 Firestore accepted the write, and each frame's id is its Firestore document id, so retries are idempotent.
 """
@@ -17,7 +22,7 @@ import threading
 import time
 import tomllib
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import paho.mqtt.client as mqtt
@@ -30,6 +35,9 @@ GATEWAY_ID = re.compile(r"^gw-[0-9a-f]{12}$")
 COMMON_SCHEMA = Path(__file__).resolve().parent.parent / "contracts" / "common" / "common.schema.json"
 BATCH = 100  # frames per Firestore batch (2 writes each, limit 500)
 MAX_IMAGE = 600_000  # bytes; a Firestore document is limited to 1 MiB
+MAX_AGE_S = 7 * 24 * 3600  # the largest age_s of the contract
+STALE_SAMPLE_S = 15  # an older sample is history: it is stored, but the control loop does not act on it
+RECEIVED_DAYS = 7  # how long the delivery log is kept
 
 
 class Invalid(Exception):
@@ -51,7 +59,7 @@ class Spec:
 
 
 def _is_int(v):
-    return isinstance(v, int) and not isinstance(v, bool) and v >= 0
+    return isinstance(v, int) and not isinstance(v, bool) and 0 <= v < 2**63  # SQLite's integer range
 
 
 def _is_whole(v):
@@ -95,6 +103,8 @@ def validate_telemetry(msg, node_id, spec):
         raise Invalid("bad faults")
     if "ts" in msg:
         parse_ts(msg["ts"])
+    if "age_s" in msg and not (_is_int(msg["age_s"]) and msg["age_s"] <= MAX_AGE_S):
+        raise Invalid("bad age_s")
 
 
 def validate_status(msg, node_id):
@@ -104,8 +114,15 @@ def validate_status(msg, node_id):
         raise Invalid("bad state")
 
 
+def validate_safety(msg, node_id):
+    if not isinstance(msg, dict) or msg.get("node_id") != node_id:
+        raise Invalid("bad safety message")
+    if set(msg) != {"node_id", "estop", "water_low"} or not all(isinstance(msg[k], bool) for k in ("estop", "water_low")):
+        raise Invalid("bad safety message")
+
+
 class Outbox:
-    """SQLite store-and-forward queue plus the last (boot, seq) seen per node, committed together."""
+    """SQLite store-and-forward queue, the last (boot, seq) seen per node and the delivery log, committed together."""
 
     def __init__(self, path):
         self.db = sqlite3.connect(path, check_same_thread=False)
@@ -114,6 +131,13 @@ class Outbox:
             self.db.execute("CREATE TABLE IF NOT EXISTS outbox (n INTEGER PRIMARY KEY AUTOINCREMENT, frame TEXT NOT NULL)")
             self.db.execute("CREATE TABLE IF NOT EXISTS seen (node_id TEXT PRIMARY KEY, boot INTEGER, seq INTEGER)")
             self.db.execute("CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
+            # One row per telemetry message answered, to measure the packet delivery rate (README).
+            self.db.execute(
+                "CREATE TABLE IF NOT EXISTS received "
+                "(node_id TEXT, boot INTEGER, seq INTEGER, age_s INTEGER, at TEXT, status TEXT)"
+            )
+            oldest = iso(datetime.now(timezone.utc) - timedelta(days=RECEIVED_DAYS))
+            self.db.execute("DELETE FROM received WHERE at < ?", (oldest,))
 
     def save(self, key, value):
         """Keep a setting (any JSON value) across restarts."""
@@ -130,13 +154,16 @@ class Outbox:
             row = self.db.execute("SELECT boot, seq FROM seen WHERE node_id = ?", (node_id,)).fetchone()
         return row is None or (boot, seq) > tuple(row)
 
-    def add(self, frame, seen=None):
-        """Queue a frame (or None) and record seen = (node_id, boot, seq) in one transaction."""
+    def add(self, frame, seen=None, received=None):
+        """Queue a frame (or None), record seen = (node_id, boot, seq) and log received =
+        (node_id, boot, seq, age_s, at, status), all in one transaction."""
         with self.lock, self.db:
             if frame is not None:
                 self.db.execute("INSERT INTO outbox (frame) VALUES (?)", (json.dumps(frame),))
             if seen is not None:
                 self.db.execute("INSERT OR REPLACE INTO seen VALUES (?, ?, ?)", seen)
+            if received is not None:
+                self.db.execute("INSERT INTO received VALUES (?, ?, ?, ?, ?, ?)", received)
 
     def batch(self, limit=BATCH):
         with self.lock:
@@ -149,17 +176,21 @@ class Outbox:
 
 
 class Gateway:
-    def __init__(self, outbox, interval_s, spec=None, image_interval_s=60):
+    def __init__(self, outbox, interval_s, spec=None, image_interval_s=60, publish=None):
         self.spec = spec or Spec()
         self.outbox = outbox
+        self.publish = publish  # publish(topic, payload), for the telemetry acks
         self.interval_s = interval_s
         self.image_interval_s = image_interval_s
-        self.last_kept = {}  # node_id -> monotonic time of the last telemetry frame queued
+        self.last_kept = {}  # node_id -> monotonic sample time of the last telemetry frame queued
         self.last_image = {}  # node_id -> monotonic time of the last image kept
         self.images = {}  # node_id -> (ts, jpeg): the newest image not yet uploaded; images skip the outbox
         self.images_lock = threading.Lock()
-        self.latest = {}  # node_id -> (monotonic time, readings): every sample, for the control loop
+        self.latest = {}  # node_id -> (monotonic sample time, readings): every fresh sample, for the control loop
         self.offline = set()  # nodes whose last status was "offline"
+        # node_id -> {"estop", "water_low"}. Kept across restarts: a stop must hold before the broker is back.
+        self.safety = outbox.load("safety") or {}
+        self.on_safety = None  # called when that changes, on the MQTT thread
         self.nodes_lock = threading.Lock()
         self.now = lambda: datetime.now(timezone.utc)
         self.mono = time.monotonic
@@ -173,13 +204,21 @@ class Gateway:
             if kind == "image":  # binary JPEG, not JSON
                 self._image(raw, node_id)
                 return
+            if kind == "safety" and not raw:  # the retained state was cleared: the node is gone for good
+                self._safety(None, node_id)
+                return
             msg = json.loads(raw)
             if kind == "telemetry":
                 self._telemetry(msg, node_id)
             elif kind == "status":
                 self._status(msg, node_id)
+            elif kind == "safety":
+                validate_safety(msg, node_id)
+                self._safety({k: msg[k] for k in ("estop", "water_low")}, node_id)
         except (Invalid, ValueError) as e:  # ValueError covers bad JSON and the topic unpack
             log.warning("dropped %s: %s", topic, e)
+        except sqlite3.Error:  # no ack goes out, so the node sends a sample again
+            log.exception("could not store %s", topic)
 
     def _image(self, raw, node_id):
         """The pot's camera (an ESP32-CAM publishing under the pot's node id). Only the newest image is of use, so
@@ -206,25 +245,71 @@ class Gateway:
         with self.nodes_lock:
             return dict(self.latest), set(self.offline)
 
+    def node_safety(self):
+        """(emergency stop, low water) as the nodes report them: true while any node says so, also one that has
+        gone silent since."""
+        with self.nodes_lock:
+            return (any(s["estop"] for s in self.safety.values()), any(s["water_low"] for s in self.safety.values()))
+
+    def _safety(self, state, node_id):
+        with self.nodes_lock:
+            if self.safety.get(node_id) == state:
+                return
+            if state is None:
+                del self.safety[node_id]
+            else:
+                self.safety[node_id] = state
+            kept = dict(self.safety)
+        log.warning("%s: %s", node_id, "safety state cleared" if state is None else
+                    f"emergency stop {'ON' if state['estop'] else 'off'}, float switch {'LOW' if state['water_low'] else 'ok'}")
+        try:
+            if self.on_safety:
+                self.on_safety()  # first: the relays matter more than the record
+        finally:
+            self.outbox.save("safety", kept)
+
     def _frame(self, type_, ts, payload):
         return {"id": str(uuid.uuid4()), "type": type_, "ts": iso(ts), "payload": payload}
 
     def _telemetry(self, msg, node_id):
-        validate_telemetry(msg, node_id, self.spec)
-        if not self.outbox.is_new(node_id, msg["boot"], msg["seq"]):
-            return  # QoS 1 redelivery
-        seen = (node_id, msg["boot"], msg["seq"])
-        mono = self.mono()
-        with self.nodes_lock:
-            self.latest[node_id] = (mono, msg["readings"])
-            self.offline.discard(node_id)
-        if mono - self.last_kept.get(node_id, -self.interval_s) < self.interval_s:
-            self.outbox.add(None, seen)  # still counts as seen, but is not uploaded
+        mono, now = self.mono(), self.now()
+        try:
+            validate_telemetry(msg, node_id, self.spec)
+        except Invalid:
+            # Sending it again would not help, so the node is told to let go of it.
+            if isinstance(msg, dict) and _is_int(msg.get("boot")) and _is_int(msg.get("seq")):
+                age_s = msg.get("age_s", 0)
+                key = (node_id, msg["boot"], msg["seq"])
+                self.outbox.add(None, received=(*key, age_s if _is_int(age_s) else None, iso(now), "rejected"))
+                self._ack(*key, "rejected")
+            raise
+        key = (node_id, msg["boot"], msg["seq"])
+        age_s = msg.get("age_s", 0)
+        if not self.outbox.is_new(*key):  # sent again because the ack was lost or late
+            self.outbox.add(None, received=(*key, age_s, iso(now), "duplicate"))
+            self._ack(*key, "duplicate")
             return
-        self.last_kept[node_id] = mono
-        ts = parse_ts(msg["ts"]) if "ts" in msg else self.now()
-        payload = {"node_id": node_id, "readings": msg["readings"], "faults": msg["faults"]}
-        self.outbox.add(self._frame("telemetry", ts, payload), seen)
+        sampled = mono - age_s
+        if age_s <= STALE_SAMPLE_S:
+            with self.nodes_lock:
+                self.latest[node_id] = (sampled, msg["readings"])
+                self.offline.discard(node_id)
+        # Throttled by when the samples were taken, so a backlog delivered in seconds keeps its history.
+        last = self.last_kept.get(node_id)
+        frame = None  # a throttled sample still counts as seen, but is not uploaded
+        if last is None or sampled - last >= self.interval_s:
+            ts = parse_ts(msg["ts"]) if "ts" in msg else now - timedelta(seconds=age_s)
+            payload = {"node_id": node_id, "readings": msg["readings"], "faults": msg["faults"]}
+            frame = self._frame("telemetry", ts, payload)
+        self.outbox.add(frame, seen=key, received=(*key, age_s, iso(now), "accepted"))
+        if frame is not None:
+            self.last_kept[node_id] = sampled  # only once stored: a resend after a failed write must not be throttled
+        self._ack(*key, "accepted")
+
+    def _ack(self, node_id, boot, seq, status):
+        if self.publish:
+            payload = {"node_id": node_id, "boot": boot, "seq": seq, "status": status}
+            self.publish(f"smartflora/v1/{node_id}/ack", json.dumps(payload))
 
     def _status(self, msg, node_id):
         validate_status(msg, node_id)
@@ -243,7 +328,8 @@ class FirestoreSink:
     gateways/{gateway_id}/nodes/{node_id}/readings/{frame_id}.
 
     The station's frames go to gateways/{gateway_id} (`tank`, `control`), its history to .../tank_readings/{frame_id}
-    and a command's `result` to .../commands/{command_id}.
+    and a command's `result` to .../commands/{command_id}. Every control state is also kept in .../control_history and
+    every alert in .../alerts.
 
     A gateway is the grouping unit (one greenhouse) and a node is one pot. The gateway only ever writes `latest` and
     `status` on a node document and `tank` and `control` on its own, which it otherwise creates empty: `name`, `layout`,
@@ -279,7 +365,11 @@ class FirestoreSink:
                 batch.set(self.gateway, {"tank": data}, merge=["tank"])
                 continue
             if f["type"] == "control_state":
+                batch.set(self.gateway.collection("control_history").document(f["id"]), {"ts": ts, **p})
                 batch.set(self.gateway, {"control": {"ts": ts, **p}}, merge=["control"])
+                continue
+            if f["type"] == "alert":
+                batch.set(self.gateway.collection("alerts").document(f["id"]), {"ts": ts, **p})
                 continue
             if f["type"] == "result":
                 result = {"ts": ts, **{k: v for k, v in p.items() if k != "ref"}}
@@ -306,6 +396,16 @@ class FirestoreSink:
         node.collection("camera").document("latest").set({"ts": ts, "node_id": node_id, "jpeg": jpeg})
 
 
+def write_each(outbox, sink, ns, frames):
+    """Frame by frame, so that one frame Firestore rejects does not take the rest of its batch with it."""
+    for n, frame in zip(ns, frames):
+        try:
+            sink.write([frame])
+        except PermanentError:
+            log.exception("dropping frame %s, which Firestore rejects", frame["id"])
+        outbox.delete([n])
+
+
 def upload_forever(outbox, sink, stop):
     delay = 1
     while not stop.is_set():
@@ -314,15 +414,16 @@ def upload_forever(outbox, sink, stop):
             stop.wait(1)
             continue
         try:
-            sink.write(frames)
-        except PermanentError:
-            log.exception("dropping %d frames Firestore rejects", len(frames))
+            try:
+                sink.write(frames)
+                outbox.delete(ns)
+            except PermanentError:
+                write_each(outbox, sink, ns, frames)
         except Exception:
             log.exception("upload failed; retrying in %ds", delay)
             stop.wait(delay)
             delay = min(delay * 2, 60)
             continue
-        outbox.delete(ns)
         delay = 1
 
 
@@ -350,6 +451,9 @@ def image_forever(gateway, sink, stop):
 
 
 def main(config_path):
+    import ai
+    import alerts
+
     with open(config_path, "rb") as f:
         cfg = tomllib.load(f)
     gateway_id = cfg.get("gateway_id", "")
@@ -370,25 +474,34 @@ def main(config_path):
 
         sensors, relays = hardware.build(cfg)
         station = Station(gateway, Controller(relays, cfg.get("control")), sensors, cfg["tank"], up["telemetry_interval_s"])
+        gateway.on_safety = station.apply_safety
     m = cfg["mqtt"]
 
-    # Fixed client id + persistent session: Mosquitto queues QoS 1 messages while the gateway is down.
-    client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id="smartflora-gateway", clean_session=False)
+    # Clean session: Mosquitto holds nothing while the gateway is down. The nodes keep what was not acknowledged and send
+    # it again with an age_s that is still right, which a copy held by the broker would not have.
+    client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id="smartflora-gateway", clean_session=True)
+    gateway.publish = lambda topic, payload: client.publish(topic, payload, qos=1)
     client.username_pw_set(m["user"], m["password"])
     client.reconnect_delay_set(1, 30)
 
     def on_connect(c, userdata, flags, reason_code, properties):
         log.info("MQTT connected: %s", reason_code)
         if not reason_code.is_failure:
-            c.subscribe([("smartflora/v1/+/telemetry", 1), ("smartflora/v1/+/status", 1), ("smartflora/v1/+/image", 0)])
+            c.subscribe([(f"smartflora/v1/+/{kind}", qos)
+                         for kind, qos in (("safety", 1), ("telemetry", 1), ("status", 1), ("image", 0))])
 
     client.on_connect = on_connect
-    client.on_message = lambda c, u, msg: gateway.handle(msg.topic, msg.payload)  # acked when this returns
+    client.on_message = lambda c, u, msg: gateway.handle(msg.topic, msg.payload)
     client.connect_async(m["host"], m.get("port", 1883))
     client.loop_start()
 
     stop = threading.Event()
     threading.Thread(target=image_forever, args=(gateway, sink, stop), daemon=True).start()
+    alerter = alerts.build(cfg, gateway, station)
+    threading.Thread(target=alerter.run, args=(stop,), daemon=True).start()
+    advisor = ai.build(cfg, gateway, station, alerter.post)
+    if advisor:
+        threading.Thread(target=advisor.run, args=(stop,), daemon=True).start()
     signal.signal(signal.SIGTERM, lambda *_: stop.set())
     signal.signal(signal.SIGINT, lambda *_: stop.set())
     watches = []

@@ -2,8 +2,10 @@
 
 Mosquitto broker plus the gateway service. The service reads what the nodes publish
 ([`contracts/node-gateway`](../contracts/node-gateway)), drops duplicates and malformed messages, queues the rest in a
-SQLite outbox and writes it to Firestore. It also reads the water tank wired to the Pi (level and TDS) and switches the
-water pump and fan through a relay board, from the dashboard or by itself.
+SQLite outbox, [acknowledges it to the node](#delivery-and-outages) and writes it to Firestore. It also reads the water
+tank wired to the Pi (level and TDS) and switches the water pump and fan through a relay board, from the dashboard or by
+itself, where an [AI model](#ai-advice-gemini) can advise auto mode. It watches for problems and
+[reports them](#alerts-discord-bot) to the dashboard and a Discord channel.
 
 | File | What |
 |---|---|
@@ -13,9 +15,41 @@ water pump and fan through a relay board, from the dashboard or by itself.
 | [`control.py`](control.py) | Pump and fan rules (manual and auto) and the safety limits |
 | [`hardware.py`](hardware.py) | Ultrasonic sensor, TDS through an ADS1115, relays; or a simulation of them |
 | [`cloud.py`](cloud.py) | Firestore listeners for the mode, plant settings and commands |
+| [`alerts.py`](alerts.py) | What counts as a problem, the alert history and the Discord bot |
+| [`ai.py`](ai.py) | Asks a Gemini decision model what auto mode should do differently |
+| [`ai_eval.py`](ai_eval.py) | How often that advice matches a person's labels, and how long an answer takes |
 | [`setup-gateway.sh`](setup-gateway.sh), [`smartflora-gateway.service`](smartflora-gateway.service) | Venv, config skeleton, systemd unit |
 | [`config.example.toml`](config.example.toml) | Becomes `/etc/smartflora/gateway.toml` |
-| [`test_gateway.py`](test_gateway.py), [`test_station.py`](test_station.py) | `python -m unittest` (needs `paho-mqtt`) |
+| [`test_gateway.py`](test_gateway.py), [`test_station.py`](test_station.py), [`test_alerts.py`](test_alerts.py), [`test_ai.py`](test_ai.py), [`test_ai_eval.py`](test_ai_eval.py) | `python -m unittest` (needs `paho-mqtt`; the tests of the Gemini client also need `google-genai`) |
+
+## Delivery and outages
+
+| What is down | Where the data waits | Afterwards |
+|---|---|---|
+| Wi-Fi, Mosquitto or this service | In each node's RAM buffer (about an hour) | The node resends in order; each sample carries `age_s`, so it keeps its time |
+| Internet or Firestore | In the SQLite outbox here, on disk | Uploaded in order; a frame's id is its document id, so a retry cannot duplicate it |
+
+- A node's sample is acknowledged (`smartflora/v1/{node_id}/ack`) only after it is committed to the database. If the
+  write fails, no ack goes out and the node sends it again.
+- The MQTT session is clean: the broker holds nothing while the service is down, since the nodes do. A node with
+  firmware older than 0.5.0 does not resend, so it loses the samples it takes while the service is down: update the
+  gateway first, then the nodes straight after.
+- Samples older than 15 s are stored but do not drive the pump and fan.
+- `telemetry_interval_s` applies to when samples were taken, so a delivered backlog has the same spacing as live data.
+- If Firestore refuses a batch as invalid, its frames are written one at a time and only the refused ones are dropped.
+- Node status changes (`online` / `offline`) are not acknowledged. After a restart of this service it gets each node's
+  last one (retained), not the changes in between.
+
+**Packet delivery rate.** Each answered message is logged in the `received` table of the outbox database for 7 days
+(`node_id`, `boot`, `seq`, `age_s`, arrival time `at`, `status`), including the samples that are not uploaded. Per node
+and boot, with the path from `outbox_path` in the config (needs `sudo apt-get install sqlite3`):
+
+```bash
+sqlite3 -header -column /var/lib/smartflora/outbox.db "SELECT node_id, boot, COUNT(DISTINCT seq) AS delivered, MAX(seq) - MIN(seq) + 1 AS taken, ROUND(100.0 * COUNT(DISTINCT seq) / (MAX(seq) - MIN(seq) + 1), 2) AS pct, SUM(status = 'duplicate') AS resent_after_stored, MAX(age_s) AS max_delay_s FROM received GROUP BY node_id, boot"
+```
+
+`seq` counts the node's samples, so a gap is a sample that never arrived. Samples lost before the first or after the
+last one in the log are not counted.
 
 ## Firestore layout
 
@@ -26,6 +60,8 @@ to it. `gateway_id` is `gw-` plus the 12 hex digits of the Pi's MAC address, set
 |---|---|
 | `gateways/{gateway_id}` | `tank` (latest `ts`, `readings`, `faults`) and `control` (`ts`, `mode`, `pump`, `fan`, and `pump_reason` when the pump was forced off). `name`, `layout`, `positions` and `control_config` belong to the dashboard |
 | `gateways/{gateway_id}/tank_readings/{frame_id}` | One document per uploaded tank sample, for the history charts |
+| `gateways/{gateway_id}/control_history/{frame_id}` | Every change of mode, pump or fan (`ts`, `mode`, `pump`, `fan`, `pump_reason`) |
+| `gateways/{gateway_id}/alerts/{frame_id}` | Every alert (`ts`, `kind`, `state` `raised`/`cleared`, and `node_id`, `metric`, `sensor`, `value`, `limit` where they apply; `watering`, `ventilation` and their confidences for `ai_advice`) |
 | `gateways/{gateway_id}/commands/{command_id}` | Written by the dashboard (`actuator`, `state`, `ts`, `ttl_s`); the gateway adds `result` (`ts`, `status`, `error_code`) |
 | `gateways/{gateway_id}/nodes/{node_id}` | One document per node (one pot): `latest` (`ts`, `node_id`, `readings`, `faults`; replaced whole each time) and `status` (`state`, `ts`). Its `config` (name, plant, optimal ranges) belongs to the dashboard |
 | `gateways/{gateway_id}/nodes/{node_id}/camera/latest` | The pot's newest picture from its ESP32-CAM: `ts`, `node_id`, `jpeg` (bytes, replaced each time; written directly, not through the outbox) |
@@ -71,12 +107,24 @@ transistor that pulls the input low (this one needs `active_low = false`).
   pulses of `pump_pulse_s` with `pump_rest_s` between them. The fan runs when the average air temperature is above the
   upper bound − 1 or the humidity above the upper bound − 3, with hysteresis. It keeps working without internet, using
   the last mode and plant settings it received.
+- **Emergency stop and float switch** (wired to a node, [`firmware/node`](../firmware/node/README.md#emergency-stop-and-float-switch-interrupts)):
+  the relays switch as soon as the node's message arrives. While any node reports the stop, pump and fan are off, commands
+  to switch them on are rejected as `emergency_stop` and auto mode waits. While any node reports low water, the pump is
+  off. On release, manual mode leaves everything off; auto mode carries on at once and may start the pump again.
+  The state is kept across restarts of this service and still counts if the node goes silent. If a node that last said
+  stop or low water is taken out for good, clear its retained message (with the broker's user and password):
+
+  ```bash
+  mosquitto_pub -h localhost -u smartflora -P 'MQTT_PASSWORD' -t 'smartflora/v1/NODE_ID/safety' -r -n
+  ```
+
 - **Safety, in both modes:** the pump never runs below `min_water_level_pct` or when the level is unknown, and never
   longer than `pump_max_on_s`. Everything is switched off when the mode changes, when the service starts or stops, and if
   the control loop fails.
 
 These are software limits. If the Pi loses power or crashes hard, what the relays do depends on the board and wiring:
-use normally-open contacts so the pump and fan stay off without a signal, and add a float switch if a flood would matter.
+use normally-open contacts so the pump and fan stay off without a signal. The node's switches also act through this
+software, over Wi-Fi: where a flood or an injury would matter, add a switch in the pump's own power supply.
 
 **Without the hardware:** set `driver = "simulate"` under `[hardware]` (made-up tank readings, relays that only exist in
 memory). Remove the `[hardware]` section to run the gateway without any of this.
@@ -84,6 +132,111 @@ memory). Remove the `[hardware]` section to run the gateway without any of this.
 **Against the Firebase emulator** (no service account key needed): start the emulators (see
 [`dashboard/web/README.md`](../dashboard/web/README.md)), then run
 `FIRESTORE_EMULATOR_HOST=127.0.0.1:8080 python gateway.py my-config.toml` with `driver = "simulate"`.
+
+## Alerts (Discord bot)
+
+Every 5 s [`alerts.py`](alerts.py) checks what the gateway holds. A problem that lasts `hold_s` (60 s) is reported once,
+and once more when it has been gone as long. Each report goes to the dashboard's alert history and, if configured, to a
+Discord channel.
+
+| Alert | When |
+|---|---|
+| Pot offline | Its node said goodbye (Last Will), or has sent nothing for 2 minutes |
+| Pot too low / high | A metric in `metrics` (soil moisture and air temperature by default) is outside the pot's optimal range. Needs `[hardware]`, which is what reads the pots' settings from the cloud |
+| Sensor failed | A pot or tank sensor reads `null` |
+| Tank low | Water level under `low_water_pct` (20 %) |
+| Water quality | TDS above `tds_max_ppm` (1500) or under `tds_min_ppm` (off) |
+| Pump stopped | It reached `pump_max_on_s` (reported at once) |
+| Emergency stop | Pressed and released, each reported at once and every time |
+| Gateway started | The service started, e.g. after a power cut |
+
+The same problem is not reported again within `repeat_s` (30 min); one that comes back sooner is reported if it is still
+there when that time has passed. Archived pots are ignored. Without internet, Discord messages wait in the outbox
+database (up to 50, for a day) and are sent in order afterwards.
+
+**Set up the bot** (once):
+
+1. [discord.com/developers/applications](https://discord.com/developers/applications) → *New Application* → *Bot* →
+   *Reset Token*, and copy the token. It lets anyone act as the bot: keep it only in `gateway.toml`, never in git or chat.
+2. *OAuth2* → *URL Generator*: scope `bot`, permissions *View Channels* and *Send Messages*. Open the generated URL and
+   add the bot to your server.
+3. In Discord turn on *Settings → Advanced → Developer Mode*, right-click the channel → *Copy Channel ID*. For a private
+   channel, also add the bot to it.
+4. Add to `/etc/smartflora/gateway.toml`:
+
+   ```toml
+   [discord]
+   bot_token = "..."
+   channel_id = "..."
+   ```
+
+5. Send a test message from the `gateway` folder, then restart the service:
+
+   ```bash
+   .venv/bin/python alerts.py /etc/smartflora/gateway.toml
+   ```
+
+   ```bash
+   sudo systemctl restart smartflora-gateway
+   ```
+
+The thresholds are in the `[alerts]` section of [`config.example.toml`](config.example.toml). The bot only posts; it does
+not read messages or take commands.
+
+## AI advice (Gemini)
+
+In auto mode [`ai.py`](ai.py) asks a Gemini decision model ([Decisions API](https://aistudio.google.com/docs/decisions-api),
+`gemini-decision-1`) every `interval_s` (30 min): given the last hour of readings, each pot's plant and optimal ranges, the
+tank level and how long the pump and fan ran, should the greenhouse be watered, and ventilated, **less**, **the same** or
+**more** than usual? The answers move the switching points of auto mode:
+
+| Switching point | less | same (normal) | more |
+|---|---|---|---|
+| Pump on when soil moisture is below | lower bound | lower bound + 5 | lower bound + 10, at most the middle of the range |
+| Fan on when temperature is above | upper bound | upper bound − 1 | upper bound − 3 |
+| Fan on when air humidity is above | upper bound | upper bound − 3 | upper bound − 8 |
+
+- The model never switches a relay. The tank minimum, the longest pump run and the rest between pulses apply as always.
+- An answer with a confidence below `min_confidence` (0.6) counts as "same". Advice lasts two intervals: if the internet
+  or the model is gone, auto mode returns to its normal rules by itself.
+- Every question, answer, latency and switching point is appended to `/var/lib/smartflora/ai_decisions.jsonl`. A change of
+  advice is also reported like an alert: dashboard history and Discord.
+- Sent to Google: sensor values, plant types and ranges, no names. On the API's free tier Google may use what is sent to
+  improve its products.
+
+**Set up** (once):
+
+1. Create an API key at [aistudio.google.com/api-keys](https://aistudio.google.com/api-keys).
+2. On the Pi, save it as one line `GEMINI_API_KEY=...` in `/etc/smartflora/ai.env` (never in git or chat):
+
+   ```bash
+   install -m 600 /dev/null /etc/smartflora/ai.env && nano /etc/smartflora/ai.env
+   ```
+
+3. Add to `/etc/smartflora/gateway.toml`:
+
+   ```toml
+   [ai]
+   interval_s = 1800   # 120 for a demonstration
+   ```
+
+4. From the `gateway` folder: install the library and the new service file, then check the key with made-up readings:
+
+   ```bash
+   ./setup-gateway.sh
+   ```
+
+   ```bash
+   set -a && . /etc/smartflora/ai.env && set +a && .venv/bin/python ai.py
+   ```
+
+5. `sudo systemctl restart smartflora-gateway`; the log says `AI advice: gemini-decision-1 every 1800 s`. The dashboard
+   must be in auto mode. The first question comes 2 minutes after the start.
+
+To try the loop without sensors or relays, set `driver = "simulate"` under `[hardware]`.
+
+**How good is the advice:** [`ai_eval.py`](ai_eval.py) compares it with labels a person gave to the same readings
+([steps, in Thai](../docs/results/README.md#ความแม่นและเวลาตอบของคำแนะนำ-ai)).
 
 ## Setup on the Pi
 

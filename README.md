@@ -19,11 +19,11 @@ flowchart LR
     GW["Gateway (Raspberry Pi 4)<br/>Control logic + MQTT"]
     ACT["Pump + Fan<br/>Actuators"]
     CLOUD["Cloud (Firebase)<br/>Data Process and Storage"]
-    AI["AI (Cloud API)<br/>Image Processing and Analysis"]
+    AI["AI (Cloud API)<br/>Gemini decision model"]
 
     subgraph UI["User Interface"]
         DASH["Dashboard<br/>Website, real-time"]
-        LINE["LINE Application<br/>Alerts"]
+        DISCORD["Discord bot<br/>Alerts"]
     end
 
     DS18B20 -- GPIO --> NODE
@@ -37,9 +37,9 @@ flowchart LR
     GW --> ACT
 
     GW <-- "HTTP + WebSocket" --> CLOUD
-    AI <--> CLOUD
+    GW <-- "HTTPS: readings / advice" --> AI
     CLOUD <-- "HTTP + WebSocket" --> DASH
-    CLOUD --> LINE
+    GW -- "HTTPS" --> DISCORD
 ```
 
 - ระบบดีไซน์ dashboard: [docs/design/DESIGN.md](docs/design/DESIGN.md)
