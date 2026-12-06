@@ -89,6 +89,20 @@
             "pump_reason": {
               "description": "Present when the gateway forced the pump off or refused to switch it on. low_water: the tank is below the minimum level or the level is unknown. max_runtime: it reached the longest run allowed.",
               "enum": ["low_water", "max_runtime", "emergency_stop"]
+            },
+            "ai_advice": {
+              "description": "Present in auto mode while AI advice from the Gemini Decisions API is in force.",
+              "type": "object",
+              "required": ["watering", "ventilation"],
+              "additionalProperties": false,
+              "properties": {
+                "watering": { "enum": ["less", "same", "more"] },
+                "ventilation": { "enum": ["less", "same", "more"] },
+                "watering_confidence": { "type": "number", "minimum": 0, "maximum": 1 },
+                "ventilation_confidence": { "type": "number", "minimum": 0, "maximum": 1 },
+                "model": { "type": "string", "minLength": 1 },
+                "at": { "$ref": "../common/common.schema.json#/$defs/timestamp" }
+              }
             }
           }
         }

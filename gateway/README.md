@@ -58,9 +58,9 @@ to it. `gateway_id` is `gw-` plus the 12 hex digits of the Pi's MAC address, set
 
 | Path | Written by the gateway |
 |---|---|
-| `gateways/{gateway_id}` | `tank` (latest `ts`, `readings`, `faults`) and `control` (`ts`, `mode`, `pump`, `fan`, and `pump_reason` when the pump was forced off). `name`, `layout`, `positions` and `control_config` belong to the dashboard |
+| `gateways/{gateway_id}` | `tank` (latest `ts`, `readings`, `faults`) and `control` (`ts`, `mode`, `pump`, `fan`, `pump_reason` when the pump was forced off, and `ai_advice` when active in `auto` mode). `name`, `layout`, `positions` and `control_config` belong to the dashboard |
 | `gateways/{gateway_id}/tank_readings/{frame_id}` | One document per uploaded tank sample, for the history charts |
-| `gateways/{gateway_id}/control_history/{frame_id}` | Every change of mode, pump or fan (`ts`, `mode`, `pump`, `fan`, `pump_reason`) |
+| `gateways/{gateway_id}/control_history/{frame_id}` | Every change of mode, pump, fan or AI advice (`ts`, `mode`, `pump`, `fan`, `pump_reason`, `ai_advice`) |
 | `gateways/{gateway_id}/alerts/{frame_id}` | Every alert (`ts`, `kind`, `state` `raised`/`cleared`, and `node_id`, `metric`, `sensor`, `value`, `limit` where they apply; `watering`, `ventilation` and their confidences for `ai_advice`) |
 | `gateways/{gateway_id}/commands/{command_id}` | Written by the dashboard (`actuator`, `state`, `ts`, `ttl_s`); the gateway adds `result` (`ts`, `status`, `error_code`) |
 | `gateways/{gateway_id}/nodes/{node_id}` | One document per node (one pot): `latest` (`ts`, `node_id`, `readings`, `faults`; replaced whole each time) and `status` (`state`, `ts`). Its `config` (name, plant, optimal ranges) belongs to the dashboard |

@@ -1,8 +1,8 @@
 // Pure parsing and sums over what happened: the pump and fan's past states, the gateway's alerts, and the numbers under
 // a history chart. The Firestore reads are in farm.ts.
 import type { Range } from "./model";
-import type { Actuator, Control } from "./station";
-import { ACTUATORS } from "./station";
+import { ACTUATORS, isAdvice, type Actuator, type Advice, type Control } from "./station";
+export type { Advice };
 
 type Raw = Record<string, unknown>;
 const obj = (v: unknown): Raw | null => (v && typeof v === "object" ? (v as Raw) : null);
@@ -70,7 +70,6 @@ export function durationParts(ms: number): { key: "dur_s" | "dur_m" | "dur_h"; p
 
 export const ALERT_KINDS = ["pot_offline", "pot_low", "pot_high", "pot_sensor", "water_low", "tds_low", "tds_high", "tank_sensor", "pump_max_runtime", "gateway_started", "ai_advice", "emergency_stop"] as const;
 export type AlertKind = (typeof ALERT_KINDS)[number];
-export type Advice = "less" | "same" | "more";
 /** The AI's advice on watering or ventilation; `confidence` (0..1) is null when the advice just ran out. */
 export interface Advised {
   advice: Advice;
@@ -103,7 +102,7 @@ export function toAlert(id: string, raw: unknown): AlertEntry | null {
   if (kind.startsWith("pot_") && !text(d.node_id)) return null;
   if ((kind === "pot_low" || kind === "pot_high") && !metric) return null;
   if (kind.endsWith("_sensor") && !text(d.sensor)) return null;
-  const advised = (v: unknown, sure: unknown): Advised | null => (v === "less" || v === "same" || v === "more" ? { advice: v, confidence: num(sure) } : null);
+  const advised = (v: unknown, sure: unknown): Advised | null => (isAdvice(v) ? { advice: v, confidence: num(sure) } : null);
   const watering = kind === "ai_advice" ? advised(d.watering, d.watering_confidence) : null;
   const ventilation = kind === "ai_advice" ? advised(d.ventilation, d.ventilation_confidence) : null;
   if (kind === "ai_advice" && (!watering || !ventilation)) return null;

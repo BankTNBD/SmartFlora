@@ -42,6 +42,7 @@ vi.mock("@/lib/farm", async () => {
 
 import Dashboard from "./Dashboard";
 import PlantSettings from "./PlantSettings";
+import StationPanel from "./StationPanel";
 
 // The app layout provides the tooltip context; so does every render here.
 const render = (el: ReactElement) => renderToString(<TooltipProvider>{el}</TooltipProvider>);
@@ -85,6 +86,34 @@ describe("Dashboard smoke render", () => {
   it("links to the plant types page", () => {
     const html = render(<Dashboard user={{ email: "a@b.c", signOut: () => {} }} />);
     expect(html).toContain('href="/plants"');
+  });
+
+  it("shows live AI advice and normal fallback in auto mode", () => {
+    const baseGh = {
+      id: "gw-e45f011b7cc8", suffix: "7CC8", name: "Auto house", layout: [], positions: {}, desiredMode: "auto" as const,
+      tank: { ts, level: 70, distance: 12, tds: 400, faults: [] },
+    };
+    const withAdvice = render(
+      <StationPanel
+        gh={{
+          ...baseGh,
+          control: {
+            ts, mode: "auto", pump: true, fan: false, pumpReason: null,
+            aiAdvice: { watering: "more", ventilation: "less", wateringConfidence: 0.85, ventilationConfidence: 0.72, model: "gemini-decision-1", at: ts },
+          },
+        }}
+        lang="th"
+        now={ts.getTime()}
+      />,
+    );
+    const withAdviceClean = withAdvice.replaceAll("<!-- -->", "");
+    for (const text of ["คำแนะนำ AI", "คำแนะนำ AI มีผล", "gemini-decision-1", "รดน้ำ: มากกว่าปกติ (มั่นใจ 85%)", "ระบายอากาศ: น้อยกว่าปกติ (มั่นใจ 72%)", "เริ่มรดน้ำเร็วขึ้นกว่าปกติ"])
+      expect(withAdviceClean).toContain(text);
+
+    const withoutAdvice = render(
+      <StationPanel gh={{ ...baseGh, control: { ts, mode: "auto", pump: false, fan: false, pumpReason: null, aiAdvice: null } }} lang="en" now={ts.getTime()} />,
+    );
+    for (const text of ["AI advice", "Normal rules", "No AI advice in force"]) expect(withoutAdvice).toContain(text);
   });
 });
 

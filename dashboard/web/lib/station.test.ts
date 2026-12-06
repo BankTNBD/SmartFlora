@@ -19,7 +19,19 @@ describe("tank", () => {
 
 describe("control state", () => {
   it("reads mode, relays and why the pump is off", () => {
-    expect(toControl({ ts: at(NOW), mode: "auto", pump: "off", fan: "on", pump_reason: "low_water" })).toMatchObject({ mode: "auto", pump: false, fan: true, pumpReason: "low_water" });
+    expect(toControl({ ts: at(NOW), mode: "auto", pump: "off", fan: "on", pump_reason: "low_water" })).toMatchObject({ mode: "auto", pump: false, fan: true, pumpReason: "low_water", aiAdvice: null });
+  });
+  it("reads active AI advice in auto mode and ignores it otherwise", () => {
+    const c = toControl({
+      ts: at(NOW), mode: "auto", pump: "on", fan: "off",
+      ai_advice: { watering: "more", ventilation: "less", watering_confidence: 0.85, ventilation_confidence: 0.72, model: "gemini-decision-1", at: "2026-12-06T05:00:00.000Z" },
+    });
+    expect(c?.aiAdvice).toMatchObject({
+      watering: "more", ventilation: "less", wateringConfidence: 0.85, ventilationConfidence: 0.72, model: "gemini-decision-1",
+    });
+    expect(c?.aiAdvice?.at?.toISOString()).toBe("2026-12-06T05:00:00.000Z");
+    expect(toControl({ ts: at(NOW), mode: "manual", pump: "off", fan: "off", ai_advice: { watering: "more", ventilation: "same" } })?.aiAdvice).toBeNull();
+    expect(toControl({ ts: at(NOW), mode: "auto", pump: "off", fan: "off", ai_advice: { watering: "lots", ventilation: "same" } })?.aiAdvice).toBeNull();
   });
   it("rejects an unknown mode and ignores an unknown reason", () => {
     expect(toControl({ ts: at(NOW), mode: "turbo", pump: "on", fan: "on" })).toBeNull();

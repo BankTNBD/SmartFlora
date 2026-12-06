@@ -8,8 +8,8 @@ flowchart LR
     subgraph Module["Module"]
         direction LR
         DS18B20["DS18B20<br/>Soil/Water temperature sensor"]
-        SOIL["Capacitive Soil Moisture Sensor"]
-        DHT22["DHT22<br/>Air temperature/humidity sensor"]
+        SOIL["Resistive Soil Moisture Sensor"]
+        DHT22["AM2301 (DHT21)<br/>Air temperature/humidity sensor"]
         BH1750["BH1750<br/>Light intensity sensor"]
         CAM["ESP32-CAM<br/>Camera"]
         NODE["Sensor node (ESP32)"]

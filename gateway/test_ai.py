@@ -78,6 +78,11 @@ class AdvisorTest(unittest.TestCase):
         self.run_for(10)
         self.assertEqual(self.controller.advice(), {"pump": "more", "fan": "same"})
         self.assertTrue(self.controller.on["pump"])
+        self.assertEqual(self.controller.snapshot()["ai_advice"], {
+            "watering": "more", "ventilation": "same",
+            "watering_confidence": 0.9, "ventilation_confidence": 0.9,
+            "model": "gemini-decision-1", "at": "2026-12-06T00:00:00.000Z",
+        })
         record = self.records()[0]
         self.assertEqual((record["switch_points"]["before"]["soil_below"], record["switch_points"]["after"]["soil_below"]),
                          (60, 65))
@@ -87,6 +92,8 @@ class AdvisorTest(unittest.TestCase):
         self.model.reply = answer(watering="more", ventilation="more", confidence=0.5)
         self.run_for(ai.WARMUP_S + 10)
         self.assertEqual(self.controller.advice(), {"pump": "same", "fan": "same"})
+        self.assertEqual(self.controller.snapshot()["ai_advice"]["watering"], "same")
+        self.assertEqual(self.controller.snapshot()["ai_advice"]["ventilation"], "same")
         self.assertEqual(self.events, [])
         self.assertEqual(self.records()[0]["answers"]["watering"]["choice"], "more")
 
@@ -99,6 +106,7 @@ class AdvisorTest(unittest.TestCase):
         self.model.reply = ConnectionError("no internet")
         self.run_for(1300)
         self.assertEqual(self.controller.advice(), {"pump": "same", "fan": "same"})
+        self.assertNotIn("ai_advice", self.controller.snapshot())
         self.assertEqual(self.events[1:], [{"kind": "ai_advice", "state": "cleared", "watering": "same",
                                             "ventilation": "same"}])
         self.assertIn("no internet", self.records()[-1]["error"])
