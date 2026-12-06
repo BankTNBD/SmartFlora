@@ -8,6 +8,10 @@ outbox_path = "/var/lib/smartflora/outbox.db"
 host = "localhost"
 user = "smartflora"
 password = "your-mqtt-password"
+# Enable after running ./setup-mosquitto.sh --tls:
+#port = 8883
+#tls = true
+#ca_cert = "/etc/mosquitto/certs/ca.crt"
 
 [firebase]
 # Service account key from Firebase console > Project settings > Service accounts. Never commit it.
@@ -50,6 +54,9 @@ telemetry_interval_s = 30
 # At most one picture per pot camera is uploaded this often (1 write each; the newest replaces the last one).
 # 60 s is 1,440 writes/day per camera.
 image_interval_s = 60
+# History documents (readings, tank_readings, control_history, alerts) get expire_at = ts + retention_days for
+# Firestore TTL cleanup (0 disables it). Deploy cloud/firestore.indexes.json so Firestore deletes expired docs.
+retention_days = 90
 
 # AI advice for auto mode (ai.py): remove the # signs to turn it on. The Gemini API key does not go here but in
 # /etc/smartflora/ai.env as GEMINI_API_KEY=... (README). Needs [hardware].

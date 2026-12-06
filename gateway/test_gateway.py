@@ -4,7 +4,7 @@ import sqlite3
 import tempfile
 import threading
 import unittest
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import gateway as gw
 
@@ -366,6 +366,43 @@ class SinkTest(unittest.TestCase):
         self.assertEqual(node_writes[0][0]["status"]["state"], "offline")
         self.assertEqual(node_writes[0][1], ["status"])
         self.assertEqual([path for path, _, _ in db.sets].count(f"/gateways/{GW}"), 1)
+
+    def test_history_gets_expire_at_for_ttl_while_latest_does_not(self):
+        db = FakeDb()
+        readings = {"soil_moisture_pct": 40}
+        gw.FirestoreSink(GW, db=db, retention_days=30).write([self.frame("telemetry", {"node_id": NODE, "readings": readings, "faults": []})])
+        by_path = {path: data for path, data, _ in db.sets}
+        history = by_path[f"/gateways/{GW}/nodes/{NODE}/readings/f1"]
+        self.assertEqual(history["expire_at"], history["ts"] + timedelta(days=30))
+        self.assertNotIn("expire_at", by_path[f"/gateways/{GW}/nodes/{NODE}"]["latest"])
+
+        db2 = FakeDb()
+        gw.FirestoreSink(GW, db=db2, retention_days=0).write([self.frame("telemetry", {"node_id": NODE, "readings": readings, "faults": []})])
+        by_path2 = {path: data for path, data, _ in db2.sets}
+        self.assertNotIn("expire_at", by_path2[f"/gateways/{GW}/nodes/{NODE}/readings/f1"])
+
+
+class MqttConfigTest(unittest.TestCase):
+    def test_plaintext_and_tls_defaults(self):
+        class FakeClient:
+            def __init__(self):
+                self.creds = None
+                self.tls = None
+
+            def username_pw_set(self, user, password):
+                self.creds = (user, password)
+
+            def tls_set(self, ca_certs=None):
+                self.tls = ca_certs
+
+        c1 = FakeClient()
+        self.assertEqual(gw.configure_mqtt(c1, {"host": "localhost", "user": "u", "password": "p"}), ("localhost", 1883))
+        self.assertEqual(c1.creds, ("u", "p"))
+        self.assertIsNone(c1.tls)
+
+        c2 = FakeClient()
+        self.assertEqual(gw.configure_mqtt(c2, {"host": "pi.local", "user": "u", "password": "p", "ca_cert": "/etc/mosquitto/certs/ca.crt"}), ("pi.local", 8883))
+        self.assertEqual(c2.tls, "/etc/mosquitto/certs/ca.crt")
 
 
 class UploadTest(unittest.TestCase):

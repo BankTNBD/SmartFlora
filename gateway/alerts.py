@@ -27,7 +27,7 @@ SENSORS = {"soil_moisture_pct": "soil", "soil_temp_c": "ds18b20", "air_temp_c": 
            "light_lux": "bh1750"}
 METRICS = {"soil": ("ความชื้นดิน", "%"), "temp": ("อุณหภูมิอากาศ", "°C"), "hum": ("ความชื้นอากาศ", "%")}
 ADVICE = {"less": "น้อยกว่าปกติ", "same": "ตามปกติ", "more": "มากกว่าปกติ"}
-SENSOR_NAMES = {"soil": "เซนเซอร์ความชื้นดิน", "ds18b20": "DS18B20 (อุณหภูมิดิน)", "dht22": "DHT22 (อากาศ)",
+SENSOR_NAMES = {"soil": "เซนเซอร์ความชื้นดิน", "ds18b20": "DS18B20 (อุณหภูมิดิน)", "dht22": "AM2301/DHT21 (อากาศ)",
                 "bh1750": "BH1750 (แสง)", "ultrasonic": "อัลตราโซนิก (ระดับน้ำ)", "tds": "TDS (คุณภาพน้ำ)"}
 DEFAULTS = {"hold_s": 60, "repeat_s": 1800, "metrics": ["soil", "temp"], "low_water_pct": 20, "tds_min_ppm": 0,
             "tds_max_ppm": 1500}

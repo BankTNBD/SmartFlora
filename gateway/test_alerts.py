@@ -319,6 +319,10 @@ class AlerterTest(unittest.TestCase):
         self.alerter.announce_start()
         self.assertEqual([a["kind"] for a in self.alerts()], ["gateway_started"] * 2)
 
+    def test_dht22_wire_key_uses_am2301_label_in_discord_text(self):
+        text = alerts.describe({"kind": "pot_sensor", "state": "raised", "node_id": NODE, "sensor": "dht22"}, {})
+        self.assertIn("AM2301/DHT21 (อากาศ)", text)
+
     def test_without_discord_the_dashboard_still_gets_them(self):
         a = alerts.build({"gateway_id": GW}, self.g, None)
         self.assertIsNone(a.discord)
