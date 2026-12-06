@@ -7,6 +7,8 @@
 // Gateway IP address. Use the number rather than "smartflora-gw.local": give the Pi a fixed IP (DHCP reservation on
 // the router) and put it here.
 #define MQTT_HOST "192.168.1.50"
+// In production use the user "smartflora-node": the broker's ACL lets it send telemetry, status and safety and read its
+// acks only (gateway/README.md). "smartflora" can read and write everything.
 #define MQTT_USER "smartflora"
 #define MQTT_PASSWORD "your-mqtt-password"
 

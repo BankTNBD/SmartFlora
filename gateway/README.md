@@ -242,7 +242,16 @@ To try the loop without sensors or relays, set `driver = "simulate"` under `[har
 
 1. Mosquitto: `./setup-mosquitto.sh` (once). This configures password auth and topic ACLs (`/etc/mosquitto/acl`, scoping users under `smartflora/v1/...`).
    - To also enable TLS on port `8883` (generating a self-signed CA + broker certificate in `/etc/mosquitto/certs`): run `./setup-mosquitto.sh --tls`, and uncomment `port`, `tls`, `ca_cert` under `[mqtt]` in `/etc/smartflora/gateway.toml`.
-   - Keep port `1883` active until your ESP32 node/camera firmware uses `espMqttClientSecure` with `ca.crt`; once all devices use TLS, disable plaintext port `1883` with `./setup-mosquitto.sh --tls-only`.
+   - Keep port `1883` active until your ESP32 node/camera firmware uses `espMqttClientSecure` with `ca.crt`; once all devices use TLS, disable plaintext port `1883` with `./setup-mosquitto.sh --tls-only`. The node and camera firmware in this repository do not use TLS yet, so they stay on port `1883`.
+   - The script makes one user per run (it asks for the password). The gateway uses `smartflora`; for a production
+     greenhouse also create the two restricted users of the ACL and put them in each device's `secrets.h` (`MQTT_USER`,
+     `MQTT_PASSWORD`), then update the devices (over Wi-Fi if OTA is set up). A node or camera that keeps `smartflora`
+     still works, but a stolen device could then read and write every topic:
+
+     ```bash
+     ./setup-mosquitto.sh smartflora-node
+     ./setup-mosquitto.sh smartflora-cam
+     ```
 2. Firebase service account key (Firebase console → Project settings → Service accounts → Generate new private key).
    Copy it to `/etc/smartflora/firebase-key.json` with mode 600. It grants full access to the project: never commit it.
    Also deploy [`cloud/firestore.indexes.json`](../cloud/firestore.indexes.json) (`firebase deploy --only firestore`) so Firestore deletes expired history documents (`expire_at`, default `retention_days = 90`).
