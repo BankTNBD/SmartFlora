@@ -1,0 +1,15 @@
+# SmartFlora MQTT ACL
+# Gateway reads sensor/camera topics and writes acks; nodes write telemetry/status/safety and read acks.
+
+user smartflora
+topic readwrite smartflora/v1/#
+
+user smartflora-node
+topic write smartflora/v1/+/telemetry
+topic write smartflora/v1/+/status
+topic write smartflora/v1/+/safety
+topic write smartflora/v1/+/image
+topic read smartflora/v1/+/ack
+
+user smartflora-cam
+topic write smartflora/v1/+/image

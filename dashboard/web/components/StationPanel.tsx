@@ -1,5 +1,5 @@
 "use client";
-import { ChevronDown, Droplets, Fan, FlaskConical, Waves } from "lucide-react";
+import { Bot, ChevronDown, Droplets, Fan, FlaskConical, Waves } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
@@ -12,7 +12,7 @@ import { newCommandId, saveMode, sendCommand } from "@/lib/actions";
 import { type Greenhouse, useCommands, useControlHistory, useTankHistory } from "@/lib/farm";
 import { sinceOf } from "@/lib/history";
 import { localeOf, translate, type Lang } from "@/lib/i18n";
-import { ACTUATORS, COMMAND_TTL_S, isMode, LOW_WATER_PCT, stationOnline, type Actuator } from "@/lib/station";
+import { ACTUATORS, COMMAND_TTL_S, isMode, LOW_WATER_PCT, stationOnline, type Actuator, type Advice } from "@/lib/station";
 import { cn } from "@/lib/utils";
 import ActuatorHistory from "./ActuatorHistory";
 import HistoryChart from "./HistoryChart";
@@ -143,6 +143,7 @@ export default function StationPanel({ gh, lang, now }: Props) {
                   );
                 })}
                 {online && control?.pumpReason && <p className="text-xs text-warning">{t("why_" + control.pumpReason)}</p>}
+                {mode === "auto" && <AiPanel control={control} lang={lang} online={online} />}
                 {modeWaiting && <p className="text-xs text-muted-foreground">{t("st_mode_wait")}</p>}
                 {!online ? <p className="text-xs text-muted-foreground">{t("st_offline_hint")}</p> : mode === "auto" && <p className="text-xs text-muted-foreground">{t("st_auto_hint")}</p>}
               </CardContent>
@@ -151,6 +152,56 @@ export default function StationPanel({ gh, lang, now }: Props) {
           <ActuatorHistory states={history.states} error={history.error} until={online ? now : Math.max(tank?.ts.getTime() ?? 0, control?.ts.getTime() ?? 0)} lang={lang} />
           <TankHistory gatewayId={gh.id} lang={lang} now={now} />
         </>
+      )}
+    </div>
+  );
+}
+
+const ADVICE_VARIANT: Record<Advice, "ok" | "warn" | "off"> = { more: "ok", less: "warn", same: "off" };
+
+// In auto mode: shows whether AI advice (gateway/ai.py) is shifting the switching points right now, and why.
+function AiPanel({ control, lang, online }: { control: Greenhouse["control"]; lang: Lang; online: boolean }) {
+  const t = (k: string, p?: Record<string, string | number>) => translate(lang, k, p);
+  const loc = localeOf(lang);
+  if (!online || !control || control.mode !== "auto") return null;
+  const advice = control.aiAdvice ?? null;
+  const meta = advice
+    ? [advice.model && t("st_ai_by", { m: advice.model }), advice.at && t("st_ai_at", { t: advice.at.toLocaleTimeString(loc) })].filter(Boolean).join(" · ")
+    : "";
+  const items = advice
+    ? [
+        { key: "water", label: t("st_ai_water"), value: advice.watering, confidence: advice.wateringConfidence },
+        { key: "vent", label: t("st_ai_vent"), value: advice.ventilation, confidence: advice.ventilationConfidence },
+      ]
+    : [];
+
+  return (
+    <div className="space-y-1.5 rounded-md border border-border/70 bg-muted/40 p-2.5">
+      <div className="flex items-center justify-between gap-2">
+        <span className="flex items-center gap-1.5 text-sm font-medium"><Bot className="size-4 text-primary" />{t("st_ai_title")}</span>
+        <Badge variant={advice ? "ok" : "off"}>{advice ? t("st_ai_active") : t("st_ai_normal")}</Badge>
+      </div>
+      {advice ? (
+        <>
+          {meta && <p className="text-xs text-muted-foreground">{meta}</p>}
+          <div className="flex flex-wrap gap-1.5">
+            {items.map((item) => (
+              <Badge key={item.key} variant={ADVICE_VARIANT[item.value]}>
+                {`${item.label}: ${t("adv_" + item.value)}${item.confidence !== null ? " " + t("adv_sure", { p: Math.round(item.confidence * 100) }) : ""}`}
+              </Badge>
+            ))}
+          </div>
+          {advice.watering === "same" && advice.ventilation === "same" ? (
+            <p className="text-xs text-muted-foreground">{t("st_ai_both_same")}</p>
+          ) : (
+            <div className="space-y-0.5 text-xs text-foreground/90">
+              <p>{t("st_ai_water_" + advice.watering)}</p>
+              <p>{t("st_ai_vent_" + advice.ventilation)}</p>
+            </div>
+          )}
+        </>
+      ) : (
+        <p className="text-xs text-muted-foreground">{t("st_ai_none")}</p>
       )}
     </div>
   );

@@ -9,7 +9,7 @@ itself, where an [AI model](#ai-advice-gemini) can advise auto mode. It watches 
 
 | File | What |
 |---|---|
-| [`setup-mosquitto.sh`](setup-mosquitto.sh), [`mosquitto/`](mosquitto) | Install the broker with password login |
+| [`setup-mosquitto.sh`](setup-mosquitto.sh), [`mosquitto/`](mosquitto) | Install the broker with password login, topic ACLs, and optional TLS |
 | [`gateway.py`](gateway.py) | The service (MQTT → validate → de-duplicate → outbox → Firestore) |
 | [`station.py`](station.py) | Tank sampling, the control loop and what goes up to the dashboard |
 | [`control.py`](control.py) | Pump and fan rules (manual and auto) and the safety limits |
@@ -58,9 +58,9 @@ to it. `gateway_id` is `gw-` plus the 12 hex digits of the Pi's MAC address, set
 
 | Path | Written by the gateway |
 |---|---|
-| `gateways/{gateway_id}` | `tank` (latest `ts`, `readings`, `faults`) and `control` (`ts`, `mode`, `pump`, `fan`, and `pump_reason` when the pump was forced off). `name`, `layout`, `positions` and `control_config` belong to the dashboard |
+| `gateways/{gateway_id}` | `tank` (latest `ts`, `readings`, `faults`) and `control` (`ts`, `mode`, `pump`, `fan`, `pump_reason` when the pump was forced off, and `ai_advice` when active in `auto` mode). `name`, `layout`, `positions` and `control_config` belong to the dashboard |
 | `gateways/{gateway_id}/tank_readings/{frame_id}` | One document per uploaded tank sample, for the history charts |
-| `gateways/{gateway_id}/control_history/{frame_id}` | Every change of mode, pump or fan (`ts`, `mode`, `pump`, `fan`, `pump_reason`) |
+| `gateways/{gateway_id}/control_history/{frame_id}` | Every change of mode, pump, fan or AI advice (`ts`, `mode`, `pump`, `fan`, `pump_reason`, `ai_advice`) |
 | `gateways/{gateway_id}/alerts/{frame_id}` | Every alert (`ts`, `kind`, `state` `raised`/`cleared`, and `node_id`, `metric`, `sensor`, `value`, `limit` where they apply; `watering`, `ventilation` and their confidences for `ai_advice`) |
 | `gateways/{gateway_id}/commands/{command_id}` | Written by the dashboard (`actuator`, `state`, `ts`, `ttl_s`); the gateway adds `result` (`ts`, `status`, `error_code`) |
 | `gateways/{gateway_id}/nodes/{node_id}` | One document per node (one pot): `latest` (`ts`, `node_id`, `readings`, `faults`; replaced whole each time) and `status` (`state`, `ts`). Its `config` (name, plant, optimal ranges) belongs to the dashboard |
@@ -240,9 +240,12 @@ To try the loop without sensors or relays, set `driver = "simulate"` under `[har
 
 ## Setup on the Pi
 
-1. Mosquitto: `./setup-mosquitto.sh` (once).
+1. Mosquitto: `./setup-mosquitto.sh` (once). This configures password auth and topic ACLs (`/etc/mosquitto/acl`, scoping users under `smartflora/v1/...`).
+   - To also enable TLS on port `8883` (generating a self-signed CA + broker certificate in `/etc/mosquitto/certs`): run `./setup-mosquitto.sh --tls`, and uncomment `port`, `tls`, `ca_cert` under `[mqtt]` in `/etc/smartflora/gateway.toml`.
+   - Keep port `1883` active until your ESP32 node/camera firmware uses `espMqttClientSecure` with `ca.crt`; once all devices use TLS, disable plaintext port `1883` with `./setup-mosquitto.sh --tls-only`.
 2. Firebase service account key (Firebase console → Project settings → Service accounts → Generate new private key).
    Copy it to `/etc/smartflora/firebase-key.json` with mode 600. It grants full access to the project: never commit it.
+   Also deploy [`cloud/firestore.indexes.json`](../cloud/firestore.indexes.json) (`firebase deploy --only firestore`) so Firestore deletes expired history documents (`expire_at`, default `retention_days = 90`).
 3. Wire the tank sensors and relays (above) and copy `contracts/` to the Pi next to `gateway/` (`~/contracts`): the service reads the accepted readings fields and ranges from `contracts/common/common.schema.json`, so a new sensor type needs no gateway change. Then `./setup-gateway.sh`, then edit `/etc/smartflora/gateway.toml`: the MQTT password, the tank dimensions and the pins (`gateway_id` is filled in from the Pi's MAC; check it). Log out and in once so the new `gpio`/`i2c` group membership applies
 
 4. `sudo systemctl start smartflora-gateway`, then `journalctl -u smartflora-gateway -f`.

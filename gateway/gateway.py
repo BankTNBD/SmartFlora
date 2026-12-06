@@ -38,6 +38,7 @@ MAX_IMAGE = 600_000  # bytes; a Firestore document is limited to 1 MiB
 MAX_AGE_S = 7 * 24 * 3600  # the largest age_s of the contract
 STALE_SAMPLE_S = 15  # an older sample is history: it is stored, but the control loop does not act on it
 RECEIVED_DAYS = 7  # how long the delivery log is kept
+DEFAULT_RETENTION_DAYS = 90  # Firestore TTL for history collections (0 disables expire_at)
 
 
 class Invalid(Exception):
@@ -336,7 +337,7 @@ class FirestoreSink:
     `positions`, `control_config` and `config` (plant, ranges) belong to the dashboard and are never touched here.
     """
 
-    def __init__(self, gateway_id, key_file=None, db=None, project_id=None):
+    def __init__(self, gateway_id, key_file=None, db=None, project_id=None, retention_days=DEFAULT_RETENTION_DAYS):
         if db is None:
             from google.cloud import firestore
 
@@ -348,7 +349,11 @@ class FirestoreSink:
                 db = firestore.Client.from_service_account_json(key_file)
         self.db = db
         self.gateway = db.collection("gateways").document(gateway_id)
+        self.retention_days = max(0, int(retention_days))
         self.created = False  # the empty gateway document is written once
+
+    def _history(self, ts, data):
+        return {**data, "expire_at": ts + timedelta(days=self.retention_days)} if self.retention_days > 0 else data
 
     def write(self, frames):
         from google.api_core.exceptions import InvalidArgument
@@ -361,15 +366,16 @@ class FirestoreSink:
             ts = parse_ts(f["ts"])
             if f["type"] == "tank_telemetry":
                 data = {"ts": ts, "readings": p["readings"], "faults": p["faults"]}
-                batch.set(self.gateway.collection("tank_readings").document(f["id"]), data)
+                batch.set(self.gateway.collection("tank_readings").document(f["id"]), self._history(ts, data))
                 batch.set(self.gateway, {"tank": data}, merge=["tank"])
                 continue
             if f["type"] == "control_state":
-                batch.set(self.gateway.collection("control_history").document(f["id"]), {"ts": ts, **p})
-                batch.set(self.gateway, {"control": {"ts": ts, **p}}, merge=["control"])
+                state = {"ts": ts, **p}
+                batch.set(self.gateway.collection("control_history").document(f["id"]), self._history(ts, state))
+                batch.set(self.gateway, {"control": state}, merge=["control"])
                 continue
             if f["type"] == "alert":
-                batch.set(self.gateway.collection("alerts").document(f["id"]), {"ts": ts, **p})
+                batch.set(self.gateway.collection("alerts").document(f["id"]), self._history(ts, {"ts": ts, **p}))
                 continue
             if f["type"] == "result":
                 result = {"ts": ts, **{k: v for k, v in p.items() if k != "ref"}}
@@ -378,7 +384,7 @@ class FirestoreSink:
             node = self.gateway.collection("nodes").document(p["node_id"])
             if f["type"] == "telemetry":
                 data = {"ts": ts, "node_id": p["node_id"], "readings": p["readings"], "faults": p["faults"]}
-                batch.set(node.collection("readings").document(f["id"]), data)
+                batch.set(node.collection("readings").document(f["id"]), self._history(ts, data))
                 # A field-path merge replaces `latest` as a whole; a plain merge would keep readings of a
                 # sensor that has since disappeared from the node's samples.
                 batch.set(node, {"latest": data}, merge=["latest"])
@@ -450,6 +456,17 @@ def image_forever(gateway, sink, stop):
                 log.exception("image upload for %s failed; dropped", node_id)
 
 
+def configure_mqtt(client, mqtt_cfg):
+    """Apply credentials and optional TLS settings, returning (host, port)."""
+    client.username_pw_set(mqtt_cfg["user"], mqtt_cfg["password"])
+    tls = bool(mqtt_cfg.get("tls") or mqtt_cfg.get("ca_cert"))
+    if tls:
+        client.tls_set(ca_certs=mqtt_cfg.get("ca_cert") or None)
+        if mqtt_cfg.get("tls_insecure"):
+            client.tls_insecure_set(True)
+    return mqtt_cfg["host"], mqtt_cfg.get("port", 8883 if tls else 1883)
+
+
 def main(config_path):
     import ai
     import alerts
@@ -464,7 +481,8 @@ def main(config_path):
     up = cfg["upload"]
     gateway = Gateway(outbox, up["telemetry_interval_s"], image_interval_s=up.get("image_interval_s", 60))
     firebase = cfg.get("firebase", {})
-    sink = FirestoreSink(gateway_id, key_file=firebase.get("key_file"), project_id=firebase.get("project_id"))
+    sink = FirestoreSink(gateway_id, key_file=firebase.get("key_file"), project_id=firebase.get("project_id"),
+                         retention_days=up.get("retention_days", DEFAULT_RETENTION_DAYS))
     station = None
     if "hardware" in cfg:
         import cloud
@@ -475,13 +493,11 @@ def main(config_path):
         sensors, relays = hardware.build(cfg)
         station = Station(gateway, Controller(relays, cfg.get("control")), sensors, cfg["tank"], up["telemetry_interval_s"])
         gateway.on_safety = station.apply_safety
-    m = cfg["mqtt"]
-
     # Clean session: Mosquitto holds nothing while the gateway is down. The nodes keep what was not acknowledged and send
     # it again with an age_s that is still right, which a copy held by the broker would not have.
     client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id="smartflora-gateway", clean_session=True)
     gateway.publish = lambda topic, payload: client.publish(topic, payload, qos=1)
-    client.username_pw_set(m["user"], m["password"])
+    host, port = configure_mqtt(client, cfg["mqtt"])
     client.reconnect_delay_set(1, 30)
 
     def on_connect(c, userdata, flags, reason_code, properties):
@@ -492,7 +508,7 @@ def main(config_path):
 
     client.on_connect = on_connect
     client.on_message = lambda c, u, msg: gateway.handle(msg.topic, msg.payload)
-    client.connect_async(m["host"], m.get("port", 1883))
+    client.connect_async(host, port)
     client.loop_start()
 
     stop = threading.Event()

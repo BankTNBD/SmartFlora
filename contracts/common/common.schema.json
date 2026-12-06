@@ -16,7 +16,7 @@
     "switchState": { "enum": ["on", "off"] },
     "mode": { "description": "Per gateway. auto = the gateway control loop decides; manual = the user switches the actuators.", "enum": ["auto", "manual"] },
     "readings": {
-      "description": "One sample from the sensors a node has installed. A key that is absent means the node has no such sensor; a value of null means the sensor is installed but failed, and is listed in faults. At least one key. This object is also the registry of readings: a gateway derives its accepted fields and ranges from these properties, so a new sensor type is added here. Source sensor: soil_moisture -> Capacitive Soil Moisture, soil_temp -> DS18B20, air_* -> DHT22, light -> BH1750.",
+      "description": "One sample from the sensors a node has installed. A key that is absent means the node has no such sensor; a value of null means the sensor is installed but failed, and is listed in faults. At least one key. This object is also the registry of readings: a gateway derives its accepted fields and ranges from these properties, so a new sensor type is added here. Source sensor: soil_moisture -> Resistive soil moisture probe, soil_temp -> DS18B20, air_* -> AM2301 (DHT21) (wire fault key: dht22), light -> BH1750.",
       "type": "object",
       "minProperties": 1,
       "additionalProperties": false,

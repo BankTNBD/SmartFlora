@@ -72,9 +72,9 @@ Sensor values (`readings`):
 
 | Field | Sensor | Unit |
 |---|---|---|
-| `soil_moisture_pct`, `soil_moisture_raw` | Capacitive Soil Moisture | % / 12-bit ADC |
+| `soil_moisture_pct`, `soil_moisture_raw` | Resistive soil moisture probe | % / 12-bit ADC |
 | `soil_temp_c` | DS18B20 | °C |
-| `air_temp_c`, `air_humidity_pct` | DHT22 | °C / % |
+| `air_temp_c`, `air_humidity_pct` | AM2301 (DHT21) | °C / % |
 | `light_lux` | BH1750 | lx |
 
 Sensors wired to the gateway (`tankReadings`, sent as `tank_telemetry` frames, not over MQTT):
@@ -103,7 +103,7 @@ Everything the gateway says goes up through HTTP (one reliable path); the WebSoc
 | `telemetry` | One node sample. `boot`, `seq` and `uptime_s` are not forwarded. |
 | `tank_telemetry` | Tank water level and TDS, from the sensors wired to the gateway. |
 | `node_status` | A node went `online` / `offline`. |
-| `control_state` | Mode, pump and fan of this gateway. Latest `ts` wins; every one is also kept as history. |
+| `control_state` | Mode, pump, fan, and active `ai_advice` (when in `auto` mode) of this gateway. Latest `ts` wins; every one is also kept as history. |
 | `alert` | A problem began or ended, the emergency stop was pressed or released (`emergency_stop`), the gateway started, or the AI advice changed (`ai_advice`). The gateway posts the same events to Discord itself. |
 | `result` | Answer to a downlink frame: `applied`, or `rejected` with an `error_code`. |
 

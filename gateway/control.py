@@ -128,6 +128,7 @@ class Controller:
         self.rest_until = float("-inf")
         self.fan_changed = float("-inf")
         self.advised, self.advised_until = NO_ADVICE, float("-inf")
+        self.advice_meta = None
         self.lock = threading.RLock()
         for a in ACTUATORS:  # known state from the start
             self.relays.set(a, False)
@@ -136,13 +137,23 @@ class Controller:
         with self.lock:
             self.level, self.level_at = pct, self.mono()
 
-    def advise(self, watering, ventilation, valid_s):
+    def advise(self, watering, ventilation, valid_s, *, model=None, watering_confidence=None, ventilation_confidence=None, at=None):
         """The AI's advice for auto mode, forgotten after valid_s so that a silent AI leaves the normal rules."""
         if watering not in ADVICE or ventilation not in ADVICE:
             raise ValueError(f"advice must be one of {ADVICE}: {watering!r}, {ventilation!r}")
+        meta = {}
+        if model is not None:
+            meta["model"] = model
+        if watering_confidence is not None:
+            meta["watering_confidence"] = watering_confidence
+        if ventilation_confidence is not None:
+            meta["ventilation_confidence"] = ventilation_confidence
+        if at is not None:
+            meta["at"] = at
         with self.lock:
             self.advised = {"pump": watering, "fan": ventilation}
             self.advised_until = self.mono() + valid_s
+            self.advice_meta = meta
 
     def advice(self):
         """The advice in force now: {"pump": ..., "fan": ...}."""
@@ -172,6 +183,12 @@ class Controller:
             reason = "emergency_stop" if self.estop else "low_water" if self.float_low else self.pump_reason
             if reason:
                 state["pump_reason"] = reason
+            if self.mode == "auto" and self.mono() < self.advised_until:
+                state["ai_advice"] = {
+                    "watering": self.advised["pump"],
+                    "ventilation": self.advised["fan"],
+                    **(self.advice_meta or {}),
+                }
             return state
 
     def _switch(self, actuator, on):

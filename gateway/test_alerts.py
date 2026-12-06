@@ -81,7 +81,7 @@ class ConditionTest(unittest.TestCase):
 
 class TrackerTest(unittest.TestCase):
     def setUp(self):
-        self.dir = tempfile.TemporaryDirectory()
+        self.dir = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
         self.addCleanup(self.dir.cleanup)
         self.outbox = gw.Outbox(os.path.join(self.dir.name, "o.db"))
         self.tracker = alerts.Tracker(self.outbox, 60, 1800)
@@ -159,7 +159,7 @@ def http_error(code, body=b"", headers=None):
 
 class DiscordTest(unittest.TestCase):
     def setUp(self):
-        self.dir = tempfile.TemporaryDirectory()
+        self.dir = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
         self.addCleanup(self.dir.cleanup)
         self.outbox = gw.Outbox(os.path.join(self.dir.name, "o.db"))
         self.t = 1000.0
@@ -259,7 +259,7 @@ class AlerterTest(unittest.TestCase):
     """The whole path: node messages and the tank in, alert frames and a Discord message out."""
 
     def setUp(self):
-        self.dir = tempfile.TemporaryDirectory()
+        self.dir = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
         self.addCleanup(self.dir.cleanup)
         self.clock = Clock()
         self.time = datetime(2026, 12, 5, 3, 0, tzinfo=timezone.utc)
@@ -318,6 +318,10 @@ class AlerterTest(unittest.TestCase):
         self.time += timedelta(seconds=1800)
         self.alerter.announce_start()
         self.assertEqual([a["kind"] for a in self.alerts()], ["gateway_started"] * 2)
+
+    def test_dht22_wire_key_uses_am2301_label_in_discord_text(self):
+        text = alerts.describe({"kind": "pot_sensor", "state": "raised", "node_id": NODE, "sensor": "dht22"}, {})
+        self.assertIn("AM2301/DHT21 (อากาศ)", text)
 
     def test_without_discord_the_dashboard_still_gets_them(self):
         a = alerts.build({"gateway_id": GW}, self.g, None)

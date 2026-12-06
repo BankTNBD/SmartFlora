@@ -198,9 +198,11 @@ class Advisor:
         wanted = {name: a["choice"] if a["confidence"] >= self.min_confidence else "same" for name, a in answers.items()}
         applied = {"pump": wanted["watering"], "fan": wanted["ventilation"]}
         c = climate(latest, offline, s["pots"], s["types"], now)
-        controller.advise(applied["pump"], applied["fan"], 2 * self.interval)
+        at = self.gateway.now().astimezone(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+        conf = {name + "_confidence": round(a["confidence"], 2) for name, a in answers.items()}
+        controller.advise(applied["pump"], applied["fan"], 2 * self.interval, model=self.model, at=at, **conf)
         self.next_ask = now + self.interval
-        self.last = (applied, {name + "_confidence": round(a["confidence"], 2) for name, a in answers.items()})
+        self.last = (applied, conf)
         log.info("advice: watering %s, ventilation %s (%d ms) %s", applied["pump"], applied["fan"], latency,
                  {n: f"{a['choice']} {a['confidence']:.2f}" for n, a in answers.items()})
         self._record({**record, "latency_ms": latency, "answers": answers, "applied": applied,

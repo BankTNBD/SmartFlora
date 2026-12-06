@@ -81,7 +81,7 @@ class TankMathTest(unittest.TestCase):
         self.assertEqual(faults, [{"sensor": "ultrasonic", "code": "out_of_range"}])
 
 
-@unittest.skipUnless(find_spec("gpiozero") and find_spec("smbus2"), "needs gpiozero and smbus2")
+@unittest.skipUnless(find_spec("gpiozero") and find_spec("smbus2") and find_spec("fcntl"), "needs gpiozero, smbus2 and fcntl")
 @patch.object(hardware, "ECHO_TIMEOUT_S", 0.3)
 @patch("smbus2.SMBus")
 class UltrasonicTest(unittest.TestCase):
@@ -312,9 +312,19 @@ class AdviceTest(unittest.TestCase):
 
     def test_advice_does_not_switch_anything_in_manual_mode(self):
         c = controller(self.clock)
-        c.advise("more", "more", 600)
+        c.advise("more", "more", 600, model="gemini-decision-1")
         c.tick(Climate(soil=10, soil_low=55, temp=40, temp_high=30))
         self.assertEqual(c.relays.state, {"pump": False, "fan": False})
+        self.assertNotIn("ai_advice", c.snapshot())
+
+    def test_snapshot_includes_active_advice_only_in_auto_mode_before_expiry(self):
+        self.c.advise("less", "more", 100, model="gemini-decision-1", watering_confidence=0.8, ventilation_confidence=0.75)
+        self.assertEqual(self.c.snapshot()["ai_advice"], {
+            "watering": "less", "ventilation": "more",
+            "watering_confidence": 0.8, "ventilation_confidence": 0.75, "model": "gemini-decision-1",
+        })
+        self.clock.t += 100
+        self.assertNotIn("ai_advice", self.c.snapshot())
 
     def test_unknown_advice_is_refused(self):
         with self.assertRaises(ValueError):
@@ -427,7 +437,7 @@ class FakeSensors:
 
 class StationTest(unittest.TestCase):
     def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
+        self.tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
         self.addCleanup(self.tmp.cleanup)
         self.clock = Clock()
         self.time = datetime(2026, 11, 25, 3, 0, tzinfo=timezone.utc)
@@ -500,7 +510,7 @@ class StationTest(unittest.TestCase):
 
 class StationSafetyTest(unittest.TestCase):
     def setUp(self):
-        self.dir = tempfile.TemporaryDirectory()
+        self.dir = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
         self.addCleanup(self.dir.cleanup)
         self.outbox = gw.Outbox(os.path.join(self.dir.name, "o.db"))
         self.g = gw.Gateway(self.outbox, interval_s=30)
@@ -552,7 +562,7 @@ class StationSinkTest(unittest.TestCase):
 
 class FlushTest(unittest.TestCase):
     def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
+        self.tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
         self.addCleanup(self.tmp.cleanup)
         self.outbox = gw.Outbox(os.path.join(self.tmp.name, "o.db"))
         self.outbox.add({"id": "x"})
