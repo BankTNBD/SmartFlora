@@ -1,0 +1,25 @@
+[Unit]
+Description=SmartFlora touchscreen (Chromium in cage on tty1)
+After=systemd-user-sessions.service systemd-logind.service smartflora-gateway.service getty@tty1.service
+Wants=systemd-logind.service
+Conflicts=getty@tty1.service
+
+[Service]
+User=@USER@
+# A login session on tty1, so that cage may use the screen and the touch input
+PAMName=login
+TTYPath=/dev/tty1
+TTYReset=yes
+TTYVHangup=yes
+TTYVTDisallocate=yes
+StandardInput=tty-fail
+UtmpIdentifier=tty1
+UtmpMode=user
+StandardOutput=journal
+StandardError=journal
+ExecStart=/usr/local/bin/smartflora-kiosk
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

@@ -507,6 +507,35 @@ class StationTest(unittest.TestCase):
         self.assertEqual(self.station.controller.relays.state, {"pump": False, "fan": False})
         self.assertEqual(self.frames("control_state")[-1]["payload"]["fan"], "off")
 
+    def test_touchscreen_switch_follows_the_controllers_rules_and_reports_the_state(self):
+        self.station.step()
+        self.assertIsNone(self.station.local_command("pump", True))
+        self.assertTrue(self.station.controller.relays.state["pump"])
+        self.assertEqual(self.frames("control_state")[-1]["payload"]["pump"], "on")
+        self.assertEqual(self.frames("result"), [])  # no command document to answer
+        self.assertIsNone(self.station.local_command("pump", False))
+        self.assertFalse(self.station.controller.relays.state["pump"])
+
+    def test_touchscreen_switch_is_refused_in_auto_mode_for_low_water_and_the_emergency_stop(self):
+        self.station.step()
+        self.station.set_mode("auto")
+        self.assertEqual(self.station.local_command("fan", True), "not_manual_mode")
+        self.station.set_mode("manual")
+        self.station.controller.set_safety(True, False)
+        self.assertEqual(self.station.local_command("fan", True), "emergency_stop")
+        self.station.controller.set_safety(False, True)
+        self.assertEqual(self.station.local_command("pump", True), "low_water")
+        self.assertEqual(self.station.local_command("heater", True), "bad_actuator")
+        self.assertEqual(self.station.controller.relays.state, {"pump": False, "fan": False})
+
+    def test_a_mode_chosen_on_the_touchscreen_is_kept_and_queued_for_the_cloud(self):
+        self.assertTrue(self.station.set_mode_local("auto"))
+        self.assertEqual(self.station.controller.mode, "auto")
+        self.assertEqual([f["payload"] for f in self.frames("mode")], [{"mode": "auto"}])
+        self.assertEqual(self.make().controller.mode, "auto")  # survives a restart
+        self.assertFalse(self.station.set_mode_local("sleep"))
+        self.assertEqual(len(self.frames("mode")), 1)
+
 
 class StationSafetyTest(unittest.TestCase):
     def setUp(self):

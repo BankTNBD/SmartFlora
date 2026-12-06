@@ -356,6 +356,12 @@ class SinkTest(unittest.TestCase):
         self.assertEqual(latest["latest"]["readings"], readings)
         self.assertEqual(merge, ["latest"])  # replaces `latest` whole, so a vanished sensor does not linger
 
+    def test_a_mode_from_the_touchscreen_changes_only_the_modes_field(self):
+        db = FakeDb()
+        gw.FirestoreSink(GW, db=db).write([self.frame("mode", {"mode": "auto"})])
+        by_path = {path: (data, merge) for path, data, merge in db.sets}
+        self.assertEqual(by_path[f"/gateways/{GW}"], ({"control_config": {"mode": "auto"}}, ["control_config.mode"]))
+
     def test_status_is_stored_per_node_and_house_created_once(self):
         db = FakeDb()
         sink = gw.FirestoreSink(GW, db=db)

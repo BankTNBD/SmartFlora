@@ -27,6 +27,8 @@ from pathlib import Path
 
 import paho.mqtt.client as mqtt
 
+import settings
+
 log = logging.getLogger("gateway")
 
 NODE_ID = re.compile(r"^node-[0-9a-f]{12}$")
@@ -128,6 +130,7 @@ class Outbox:
     def __init__(self, path):
         self.db = sqlite3.connect(path, check_same_thread=False)
         self.lock = threading.Lock()
+        self.last_upload = None  # epoch seconds of the last successful upload, for the touchscreen
         with self.lock, self.db:
             self.db.execute("CREATE TABLE IF NOT EXISTS outbox (n INTEGER PRIMARY KEY AUTOINCREMENT, frame TEXT NOT NULL)")
             self.db.execute("CREATE TABLE IF NOT EXISTS seen (node_id TEXT PRIMARY KEY, boot INTEGER, seq INTEGER)")
@@ -139,6 +142,11 @@ class Outbox:
             )
             oldest = iso(datetime.now(timezone.utc) - timedelta(days=RECEIVED_DAYS))
             self.db.execute("DELETE FROM received WHERE at < ?", (oldest,))
+
+    def pending(self):
+        """How many frames wait for upload."""
+        with self.lock:
+            return self.db.execute("SELECT COUNT(*) FROM outbox").fetchone()[0]
 
     def save(self, key, value):
         """Keep a setting (any JSON value) across restarts."""
@@ -374,6 +382,10 @@ class FirestoreSink:
                 batch.set(self.gateway.collection("control_history").document(f["id"]), self._history(ts, state))
                 batch.set(self.gateway, {"control": state}, merge=["control"])
                 continue
+            if f["type"] == "mode":
+                # The mode chosen on the touchscreen; the dashboard owns this field otherwise.
+                batch.set(self.gateway, {"control_config": {"mode": p["mode"]}}, merge=["control_config.mode"])
+                continue
             if f["type"] == "alert":
                 batch.set(self.gateway.collection("alerts").document(f["id"]), self._history(ts, {"ts": ts, **p}))
                 continue
@@ -425,6 +437,7 @@ def upload_forever(outbox, sink, stop):
                 outbox.delete(ns)
             except PermanentError:
                 write_each(outbox, sink, ns, frames)
+            outbox.last_upload = time.time()
         except Exception:
             log.exception("upload failed; retrying in %ds", delay)
             stop.wait(delay)
@@ -444,6 +457,7 @@ def flush(outbox, sink):
         log.exception("could not upload the last %d frames; they stay queued", len(frames))
         return
     outbox.delete(ns)
+    outbox.last_upload = time.time()
 
 
 def image_forever(gateway, sink, stop):
@@ -470,9 +484,12 @@ def configure_mqtt(client, mqtt_cfg):
 def main(config_path):
     import ai
     import alerts
+    import ui
 
     with open(config_path, "rb") as f:
-        cfg = tomllib.load(f)
+        base_cfg = tomllib.load(f)
+    # What the touchscreen saved lies over the TOML (settings.py); without a screen there is no such file.
+    cfg = settings.apply(base_cfg, settings.load_overrides(settings.overrides_path(config_path), base_cfg))
     gateway_id = cfg.get("gateway_id", "")
     if not GATEWAY_ID.match(gateway_id):
         sys.exit('gateway_id in the config must look like "gw-" plus the 12 hex digits of this Pi\'s MAC address')
@@ -518,6 +535,10 @@ def main(config_path):
     advisor = ai.build(cfg, gateway, station, alerter.post)
     if advisor:
         threading.Thread(target=advisor.run, args=(stop,), daemon=True).start()
+    # The touchscreen's page. "Restart" on it stops the service the way SIGTERM does; systemd starts it again.
+    touchscreen = ui.build(cfg, base_cfg, config_path, gateway, station, alerter, stop.set, client.is_connected)
+    if touchscreen:
+        threading.Thread(target=touchscreen.run, args=(stop,), daemon=True).start()
     signal.signal(signal.SIGTERM, lambda *_: stop.set())
     signal.signal(signal.SIGINT, lambda *_: stop.set())
     watches = []

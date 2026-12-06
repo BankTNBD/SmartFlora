@@ -18,9 +18,10 @@ itself, where an [AI model](#ai-advice-gemini) can advise auto mode. It watches 
 | [`alerts.py`](alerts.py) | What counts as a problem, the alert history and the Discord bot |
 | [`ai.py`](ai.py) | Asks a Gemini decision model what auto mode should do differently |
 | [`ai_eval.py`](ai_eval.py) | How often that advice matches a person's labels, and how long an answer takes |
+| [`ui.py`](ui.py), [`ui/`](ui), [`settings.py`](settings.py), [`kiosk/`](kiosk) | The [touchscreen page](#touchscreen): web page and API, the settings it may change, and the kiosk that shows it on the Pi's screen |
 | [`setup-gateway.sh`](setup-gateway.sh), [`smartflora-gateway.service`](smartflora-gateway.service) | Venv, config skeleton, systemd unit |
 | [`config.example.toml`](config.example.toml) | Becomes `/etc/smartflora/gateway.toml` |
-| [`test_gateway.py`](test_gateway.py), [`test_station.py`](test_station.py), [`test_alerts.py`](test_alerts.py), [`test_ai.py`](test_ai.py), [`test_ai_eval.py`](test_ai_eval.py) | `python -m unittest` (needs `paho-mqtt`; the tests of the Gemini client also need `google-genai`) |
+| [`test_gateway.py`](test_gateway.py), [`test_station.py`](test_station.py), [`test_alerts.py`](test_alerts.py), [`test_ai.py`](test_ai.py), [`test_ai_eval.py`](test_ai_eval.py), [`test_ui.py`](test_ui.py), [`test_settings.py`](test_settings.py), [`test_cloud.py`](test_cloud.py) | `python -m unittest` (needs `paho-mqtt`; the tests of the Gemini client also need `google-genai`) |
 
 ## Delivery and outages
 
@@ -182,6 +183,37 @@ database (up to 50, for a day) and are sent in order afterwards.
 
 The thresholds are in the `[alerts]` section of [`config.example.toml`](config.example.toml). The bot only posts; it does
 not read messages or take commands.
+
+## Touchscreen
+
+With `[ui]` in the config ([`ui.py`](ui.py)) the gateway serves a page for a touchscreen on the Pi, and
+[`kiosk/`](kiosk/README.md) shows it full screen from boot on Raspberry Pi OS Lite. It reads the same objects as the
+control loop, so it works without internet.
+
+| Tab | |
+|---|---|
+| Overview | Tank level and TDS with a one-hour chart, the mode (auto / manual), pump and fan switches, why the pump stopped, the AI's advice |
+| Pots | Each pot's readings, shaded when outside its optimal range, and whether it is online |
+| Alerts | Open problems and the recent events |
+| System | Address, uptime, MQTT, frames waiting for upload, time of the last upload |
+| Settings | Locked by a PIN. The values below, changed with + and − buttons |
+
+- **Switching** goes through the controller like a command from the dashboard: the emergency stop, low water and the
+  longest run apply, and manual mode is needed. A mode chosen on the screen is also written to Firestore
+  (`control_config.mode`), so the dashboard follows; the gateway only takes the dashboard's mode when that changes.
+- **Settings** are saved to `overrides.json` next to `gateway.toml` and lie over it after a restart (the page offers
+  *Restart now*; the service stops, the pump and fan go off, and systemd starts it again). `gateway.toml` is never
+  rewritten. Only the fields in [`settings.py`](settings.py) can be changed, each within limits: the tank distances,
+  water temperature and TDS factor, the minimum water level, the pump's longest run, pulse and rest, the alert
+  thresholds, the upload and retention intervals, and the AI interval and confidence. The pins, the hardware driver,
+  `require_water_level` and every password and token cannot be changed there. A damaged `overrides.json` is ignored.
+- **The PIN** (4 to 8 digits) is stored hashed in `ui.json` next to the config:
+  `.venv/bin/python ui.py set-pin /etc/smartflora/gateway.toml`. Without one the settings stay locked. Five wrong
+  tries lock the login for a minute, and a login ends after five idle minutes.
+- **Network.** The page listens on `127.0.0.1` only. Another `host` in `[ui]` opens it to the network, where it asks for
+  the PIN for everything and refuses to start without one (use 6 digits or more there); the page is plain HTTP, so use that on a trusted network only
+  and list the names it may be reached by in `allowed_hosts`. Requests with another `Host` or `Origin` are refused, and
+  the page sends a strict content-security-policy.
 
 ## AI advice (Gemini)
 
