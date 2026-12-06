@@ -32,7 +32,7 @@ class FakeModel:
 
 class AdvisorTest(unittest.TestCase):
     def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
+        self.tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
         self.addCleanup(self.tmp.cleanup)
         self.clock = Clock()
         self.gateway = gw.Gateway(gw.Outbox(os.path.join(self.tmp.name, "o.db")), 30)

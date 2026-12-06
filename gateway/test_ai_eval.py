@@ -35,7 +35,7 @@ def fill(folder, labels):
 
 class Folder(unittest.TestCase):
     def setUp(self):
-        tmp = tempfile.TemporaryDirectory()
+        tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
         self.addCleanup(tmp.cleanup)
         self.dir = Path(tmp.name)
 

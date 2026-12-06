@@ -81,7 +81,7 @@ class ConditionTest(unittest.TestCase):
 
 class TrackerTest(unittest.TestCase):
     def setUp(self):
-        self.dir = tempfile.TemporaryDirectory()
+        self.dir = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
         self.addCleanup(self.dir.cleanup)
         self.outbox = gw.Outbox(os.path.join(self.dir.name, "o.db"))
         self.tracker = alerts.Tracker(self.outbox, 60, 1800)
@@ -159,7 +159,7 @@ def http_error(code, body=b"", headers=None):
 
 class DiscordTest(unittest.TestCase):
     def setUp(self):
-        self.dir = tempfile.TemporaryDirectory()
+        self.dir = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
         self.addCleanup(self.dir.cleanup)
         self.outbox = gw.Outbox(os.path.join(self.dir.name, "o.db"))
         self.t = 1000.0
@@ -259,7 +259,7 @@ class AlerterTest(unittest.TestCase):
     """The whole path: node messages and the tank in, alert frames and a Discord message out."""
 
     def setUp(self):
-        self.dir = tempfile.TemporaryDirectory()
+        self.dir = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
         self.addCleanup(self.dir.cleanup)
         self.clock = Clock()
         self.time = datetime(2026, 12, 5, 3, 0, tzinfo=timezone.utc)

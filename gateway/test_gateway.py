@@ -32,7 +32,7 @@ def telemetry(boot=1, seq=0, **over):
 
 class Base(unittest.TestCase):
     def setUp(self):
-        self.dir = tempfile.TemporaryDirectory()
+        self.dir = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
         self.outbox = gw.Outbox(os.path.join(self.dir.name, "outbox.db"))
         self.g = gw.Gateway(self.outbox, interval_s=30)
         self.clock = 0.0
@@ -370,7 +370,7 @@ class SinkTest(unittest.TestCase):
 
 class UploadTest(unittest.TestCase):
     def run_upload(self, sink, frames=3):
-        with tempfile.TemporaryDirectory() as d:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
             outbox = gw.Outbox(os.path.join(d, "o.db"))
             for i in range(frames):
                 outbox.add({"id": str(i), "type": "node_status", "ts": "2026-11-19T12:00:00.000Z", "payload": {}})

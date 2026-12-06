@@ -427,7 +427,7 @@ class FakeSensors:
 
 class StationTest(unittest.TestCase):
     def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
+        self.tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
         self.addCleanup(self.tmp.cleanup)
         self.clock = Clock()
         self.time = datetime(2026, 11, 25, 3, 0, tzinfo=timezone.utc)
@@ -500,7 +500,7 @@ class StationTest(unittest.TestCase):
 
 class StationSafetyTest(unittest.TestCase):
     def setUp(self):
-        self.dir = tempfile.TemporaryDirectory()
+        self.dir = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
         self.addCleanup(self.dir.cleanup)
         self.outbox = gw.Outbox(os.path.join(self.dir.name, "o.db"))
         self.g = gw.Gateway(self.outbox, interval_s=30)
@@ -552,7 +552,7 @@ class StationSinkTest(unittest.TestCase):
 
 class FlushTest(unittest.TestCase):
     def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
+        self.tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
         self.addCleanup(self.tmp.cleanup)
         self.outbox = gw.Outbox(os.path.join(self.tmp.name, "o.db"))
         self.outbox.add({"id": "x"})
