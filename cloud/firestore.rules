@@ -5,7 +5,8 @@ rules_version = '2';
 // Clients may only change what the dashboard owns:
 //   gateways/{gw}              name, layout, positions, control_config (name, pot order and floor positions, auto/manual)
 //   gateways/{gw}/commands/{id} create only        (switch the pump or fan; the gateway adds the result)
-//   gateways/{gw}/nodes/{node} config                (pot name, plant, optimal ranges, archived)
+//   gateways/{gw}/nodes/{node} config, delete        (pot name, plant, optimal ranges, archived; removing an old pot)
+//   gateways/{gw}/cameras/{cam} node_id              (which pot a camera watches)
 //   plant_types/{type}         whole document        (a plant's names, 3D model and optimal ranges)
 // Everything else, including all sensor data, is written by the gateway with a service account, which bypasses
 // these rules.
@@ -117,17 +118,23 @@ service cloud.firestore {
         allow write: if false;
       }
 
+      // A pot camera. Its picture is the gateway's; which pot it watches (`node_id`, absent = none) is the user's choice,
+      // and must be a pot of the same greenhouse.
+      match /cameras/{camera} {
+        allow read: if allowed();
+        allow update: if allowed() && onlyChanges(['node_id'])
+          && (!('node_id' in request.resource.data)
+              || (request.resource.data.node_id is string
+                  && exists(/databases/$(database)/documents/gateways/$(gateway)/nodes/$(request.resource.data.node_id))));
+        allow create, delete: if false;
+      }
+
       match /nodes/{node} {
         allow read: if allowed();
         allow update: if allowed() && onlyChanges(['config'])
           && (!('config' in request.resource.data) || validConfig(request.resource.data.config));
-        allow create, delete: if false;
-
-        // The pot's newest picture, written by the gateway only.
-        match /camera/{doc} {
-          allow read: if allowed();
-          allow write: if false;
-        }
+        allow delete: if allowed();
+        allow create: if false;
 
         match /readings/{reading} {
           allow read: if allowed();

@@ -1,11 +1,15 @@
 # Pot camera (ESP32-CAM)
 
-One AI-Thinker ESP32-CAM per pot. Every minute it publishes a 240x320 (portrait) JPEG to `smartflora/v1/{node_id}/image` on the
-gateway's Mosquitto; the gateway stores the newest one under that pot in Firestore and the dashboard shows it live
-(contracts/README.md, "Pot pictures"). `{node_id}` is the id of the pot's **sensor node**, not of the camera.
+One AI-Thinker ESP32-CAM per pot. Every minute it publishes a 240x320 (portrait) JPEG to `smartflora/v1/{camera_id}/image` on the
+gateway's Mosquitto; the gateway stores the newest one in Firestore and the dashboard shows it live
+(contracts/README.md, "Pot pictures"). `{camera_id}` is the camera's own id, `cam-` + its MAC, so every camera takes the
+same build.
+
+**Link it to a pot on the dashboard:** a new camera appears under **Cameras** as having no node linked. Pick the sensor
+node it watches there (and change it there later; no reflashing).
 
 ```bash
-cp src/secrets.example.h src/secrets.h        # Wi-Fi, MQTT host/user/password, POT_NODE_ID, OTA_PASSWORD
+cp src/secrets.example.h src/secrets.h        # Wi-Fi, MQTT host/user/password, OTA_PASSWORD
 cp platformio.local.ini.example platformio.local.ini   # your serial port
 pio run -t upload && pio device monitor
 ```

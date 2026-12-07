@@ -1,7 +1,7 @@
 "use client";
 // Writes the dashboard owns (see cloud/firestore.rules): greenhouse name, pot order and floor positions, auto/manual mode,
-// switch commands, pot name, plant, ranges and archived, and the plant types.
-import { addDoc, collection, deleteDoc, deleteField, doc, serverTimestamp, setDoc, updateDoc } from "firebase/firestore";
+// switch commands, pot name, plant, ranges and archived, removing a pot, which pot a camera watches, and the plant types.
+import { addDoc, arrayRemove, collection, deleteDoc, deleteField, doc, serverTimestamp, setDoc, updateDoc, writeBatch } from "firebase/firestore";
 import { db } from "./firebase";
 import { METRICS, type FullRanges, type MetricKey, type Range } from "./model";
 import { MAX_NAME, type Name, type PlantModel } from "./plants";
@@ -25,6 +25,25 @@ export const saveRange = (gw: string, id: string, k: MetricKey, range: Range | n
 /** Hide a pot (node) from the dashboard, or bring it back. Nodes cannot be deleted, so this is how a retired one is dropped. */
 export const saveArchived = (gw: string, id: string, archived: boolean) =>
   updateDoc(node(gw, id), { "config.archived": archived ? true : deleteField() });
+
+/** Point a camera at a pot, or at none (null). A pot has one camera, so `others` already on that pot are unpaired. */
+export function pairCamera(gw: string, id: string, nodeId: string | null, others: string[] = []) {
+  const camera = (c: string) => doc(db, "gateways", gw, "cameras", c);
+  const batch = writeBatch(db);
+  for (const other of others) batch.update(camera(other), { node_id: deleteField() });
+  batch.update(camera(id), { node_id: nodeId ?? deleteField() });
+  return batch.commit();
+}
+
+/** Remove an old pot: its document, its place in the greenhouse and the link of `cameras` to it. The readings stay until
+ *  they expire. A node that sends data again comes back as a new pot. */
+export function deletePot(gw: string, id: string, cameras: string[] = []) {
+  const batch = writeBatch(db);
+  batch.delete(node(gw, id));
+  batch.update(gateway(gw), { layout: arrayRemove(id), [`positions.${id}`]: deleteField() });
+  for (const camera of cameras) batch.update(doc(db, "gateways", gw, "cameras", camera), { node_id: deleteField() });
+  return batch.commit();
+}
 
 export interface PlantTypeInput {
   name: Name;

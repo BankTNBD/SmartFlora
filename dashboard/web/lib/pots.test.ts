@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { badCount, isLive, moveBefore, moveBy, orderPots, valueOf, type Pot } from "./pots";
+import { badCount, isLive, moveBefore, moveBy, orderPots, valueOf, type Pot, isLeftover } from "./pots";
 import { BUILTIN } from "./plants";
 import { level, METRICS, rangeOf, STALE_MS, validRange } from "./model";
 
@@ -71,5 +71,14 @@ describe("pot order", () => {
   it("moves one step", () => {
     expect(moveBy(["a", "b", "c"], "b", 1)).toEqual(["a", "c", "b"]);
     expect(moveBy(["a", "b", "c"], "b", -1)).toEqual(["b", "a", "c"]);
+  });
+});
+
+describe("isLeftover", () => {
+  it("is only a pot with an offline status and nothing else", () => {
+    expect(isLeftover({ status: { state: "offline" } })).toBe(true);
+    expect(isLeftover({ status: { state: "online" } })).toBe(false);
+    expect(isLeftover({ status: { state: "offline" }, latest: {} })).toBe(false);
+    expect(isLeftover({ status: { state: "offline" }, config: {} })).toBe(false);
   });
 });

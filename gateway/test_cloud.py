@@ -87,5 +87,22 @@ class ModeListenerTest(unittest.TestCase):
         self.assertEqual(self.station.modes, [])
 
 
+@unittest.skipIf(SKIP, "google-cloud-firestore is not installed")
+class NodeListenerTest(unittest.TestCase):
+    def test_only_a_deleted_pot_is_forgotten(self):
+        import cloud
+
+        sink, station, forgotten, pots = FakeSink(), FakeStation(), [], []
+        station.gateway.forget = forgotten.append
+        station.set_pots = pots.append
+        cloud.watch(sink, station)
+
+        def change(kind, node_id):
+            return type("C", (), {"type": type("T", (), {"name": kind})(), "document": type("D", (), {"id": node_id})()})()
+
+        sink.nodes.callback([], [change("MODIFIED", "node-a"), change("REMOVED", "node-b")], None)
+        self.assertEqual((forgotten, pots), (["node-b"], [{}]))
+
+
 if __name__ == "__main__":
     unittest.main()

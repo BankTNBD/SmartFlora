@@ -15,10 +15,6 @@
 #define MQTT_USER "smartflora"
 #define MQTT_PASSWORD "your-mqtt-password"
 
-// The pot this camera watches: the node id of that pot's sensor node ("node-" + 12 hex digits, printed on the
-// node's serial output and shown in the dashboard's pot id). Pictures are published under this id.
-#define POT_NODE_ID "node-000000000000"
-
 // Password for over-the-air updates. Left empty, OTA is off. Letters, digits, - and _ only; put the same one in
 // platformio.local.ini (--auth).
 #define OTA_PASSWORD ""
