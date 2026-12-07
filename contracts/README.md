@@ -64,7 +64,7 @@ One sample is in flight at a time, so samples arrive in order, which the de-dupl
 
 | Topic | Retained | QoS | Payload | Sent when |
 |---|---|---|---|---|
-| `smartflora/v1/{node_id}/image` | no | 0 | one JPEG (binary, at most 600,000 bytes; QVGA, about 10-20 KB) | every minute or so |
+| `smartflora/v1/{node_id}/image` | no | 0 | one JPEG (binary, at most 600,000 bytes; QVGA turned to 240x320 portrait, about 10-20 KB) | every minute or so |
 
 There is no JSON schema: the gateway checks the JPEG start/end markers and the size, drops anything else, and keeps at most one picture per pot per `image_interval_s`. Pictures skip the outbox (only the newest is of use) and are stored as `gateways/{gateway_id}/nodes/{node_id}/camera/latest` (`ts`, `node_id`, `jpeg` bytes).
 

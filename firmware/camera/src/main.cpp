@@ -2,6 +2,7 @@
 //   smartflora/v1/{POT_NODE_ID}/image   QoS 0, not retained, every IMAGE_MS, payload = the JPEG bytes
 // It is a separate device from the pot's sensor node but publishes under that node's id (secrets.h), so the
 // picture belongs to the pot. The gateway keeps only the newest picture (contracts/README.md, "Pot pictures").
+// The picture is turned 90 degrees (rotate.h) before it is sent: the sensor itself can only mirror and flip.
 // The camera has its own MQTT client id and no Last Will: the pot's online/offline status stays the node's.
 // New firmware can be pushed over Wi-Fi (ota.h).
 // The task watchdog restarts the board if loop() hangs.
@@ -11,14 +12,19 @@
 #include <espMqttClient.h>
 
 #include "esp_camera.h"
+#include "img_converters.h"
+#include "net.h"
 #include "ota.h"
+#include "rotate.h"
 #include "secrets.h"  // copy secrets.example.h
 
-constexpr char FW_VERSION[] = "0.3.0";  // raise on every release: printed at boot and announced over mDNS
+constexpr char FW_VERSION[] = "0.5.0";  // raise on every release: printed at boot and announced over mDNS
 constexpr uint32_t IMAGE_MS = 60000;  // keep in step with image_interval_s in the gateway config
 constexpr uint32_t RECONNECT_MS = 5000;
 constexpr uint32_t WATCHDOG_S = 30;  // a loop() that stops coming round for this long restarts the camera
 constexpr size_t MAX_JPEG = 60000;  // far below the gateway's 600,000-byte limit; larger means something is wrong
+constexpr bool ROTATE_CLOCKWISE = true;  // false turns the picture 90 degrees the other way
+constexpr uint8_t ROTATED_QUALITY = 80;  // 1-100, higher is better (not the scale of the sensor's jpeg_quality)
 
 // AI-Thinker ESP32-CAM pinout
 #define PWDN_GPIO_NUM 32
@@ -98,6 +104,21 @@ void restartCamera() {
   if (!camReady) camReady = initCamera();
 }
 
+// Decodes the frame, turns it and encodes it again; the buffers are in PSRAM. On success the caller frees *jpg.
+bool rotateJpeg(const camera_fb_t* fb, uint8_t** jpg, size_t* len) {
+  size_t size = fb->width * fb->height * 3;
+  uint8_t* src = (uint8_t*)ps_malloc(size);
+  uint8_t* dst = (uint8_t*)ps_malloc(size);
+  bool ok = src && dst && fmt2rgb888(fb->buf, fb->len, fb->format, src);
+  if (ok) {
+    rotate90(src, dst, fb->width, fb->height, ROTATE_CLOCKWISE);
+    ok = fmt2jpg(dst, size, fb->height, fb->width, PIXFORMAT_RGB888, ROTATED_QUALITY, jpg, len);
+  }
+  free(src);
+  free(dst);
+  return ok;
+}
+
 void takeAndPublish() {
   // The first frames after init or a long pause are badly exposed; take the second.
   camera_fb_t* fb = esp_camera_fb_get();
@@ -107,19 +128,27 @@ void takeAndPublish() {
     Serial.println("capture failed");
     return;
   }
-  size_t len = fb->len;
+  uint16_t width = fb->height, height = fb->width;  // after the turn
+  uint8_t* jpg = nullptr;
+  size_t len = 0;
+  bool rotated = rotateJpeg(fb, &jpg, &len);
+  esp_camera_fb_return(fb);
+  if (!rotated) {
+    Serial.println("rotation failed (out of memory?), picture skipped");
+    return;
+  }
   if (len > MAX_JPEG) {
     Serial.printf("picture too large (%u bytes), skipped\n", (unsigned)len);
   } else if (!mqtt.connected()) {
     Serial.println("not connected, picture dropped");  // an old picture is of no use later
   } else if (ESP.getFreeHeap() < len + 30000) {
     Serial.printf("low memory (%u free), picture skipped\n", (unsigned)ESP.getFreeHeap());
-  } else if (mqtt.publish(topicImage, 0, false, fb->buf, len) == 0) {  // the client copies the payload
+  } else if (mqtt.publish(topicImage, 0, false, jpg, len) == 0) {  // the client copies the payload
     Serial.println("publish queue full, picture dropped");
   } else {
-    Serial.printf("picture sent: %ux%u, %u bytes\n", fb->width, fb->height, (unsigned)len);
+    Serial.printf("picture sent: %ux%u, %u bytes\n", width, height, (unsigned)len);
   }
-  esp_camera_fb_return(fb);
+  free(jpg);
 }
 
 void setup() {
@@ -127,18 +156,17 @@ void setup() {
   delay(300);
   camReady = initCamera();
 
-  WiFi.mode(WIFI_STA);
+  net::init();
   uint8_t mac[6];
   WiFi.macAddress(mac);
   snprintf(clientId, sizeof(clientId), "cam-%02x%02x%02x%02x%02x%02x", mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
   snprintf(topicImage, sizeof(topicImage), "smartflora/v1/%s/image", POT_NODE_ID);
   Serial.printf("%s -> %s, firmware %s\n", clientId, topicImage, FW_VERSION);
 
-  mqtt.setServer(MQTT_HOST, 1883);
   mqtt.setClientId(clientId);
   mqtt.setCredentials(MQTT_USER, MQTT_PASSWORD);
   ota::begin(clientId, FW_VERSION, stopCamera, restartCamera);
-  WiFi.begin(WIFI_SSID, WIFI_PASSWORD);  // the core reconnects on its own after a drop
+  net::join();
   lastShotMs = millis() - IMAGE_MS + 8000;  // first picture 8 s after boot, once Wi-Fi and MQTT are up
   lastConnectMs = millis() - RECONNECT_MS;
 
@@ -148,10 +176,12 @@ void setup() {
 }
 
 void loop() {
+  net::maintain();
   ota::handle();
   uint32_t now = millis();
   if (WiFi.status() == WL_CONNECTED && mqtt.disconnected() && now - lastConnectMs >= RECONNECT_MS) {
     lastConnectMs = now;
+    net::findGateway(mqtt, clientId);
     mqtt.connect();
   }
   if (camReady && now - lastShotMs >= IMAGE_MS) {

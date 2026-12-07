@@ -18,6 +18,7 @@
 #include <freertos/queue.h>
 
 #include "delivery.h"
+#include "net.h"
 #include "ota.h"
 #include "safety.h"
 #include "sampler.h"
@@ -30,7 +31,7 @@ constexpr uint32_t RECONNECT_MS = 5000;
 constexpr uint32_t WATCHDOG_S = 30;  // loop() or the sampler stalled for this long restarts the node
 constexpr size_t BACKLOG = 720;      // samples kept while they cannot be delivered: one hour, about 46 KB of RAM
 constexpr size_t JSON_BYTES = 640;   // one telemetry message
-constexpr char FW_VERSION[] = "0.6.0";  // raise on every release: node status reports it
+constexpr char FW_VERSION[] = "0.7.0";  // raise on every release: node status reports it
 
 // espMqttClient keeps pointers to the client id, topic and Last Will payload, so these must outlive it.
 char nodeId[18];  // "node-" + 12 hex digits
@@ -192,7 +193,7 @@ void setup() {
   boot = nextBootCount();
   sensors::begin();
 
-  WiFi.mode(WIFI_STA);
+  net::init();
   uint8_t mac[6];
   WiFi.macAddress(mac);
   snprintf(nodeId, sizeof(nodeId), "node-%02x%02x%02x%02x%02x%02x", mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
@@ -202,7 +203,6 @@ void setup() {
   snprintf(topicSafety, sizeof(topicSafety), "smartflora/v1/%s/safety", nodeId);
   snprintf(willPayload, sizeof(willPayload), "{\"node_id\":\"%s\",\"state\":\"offline\"}", nodeId);
 
-  mqtt.setServer(MQTT_HOST, 1883);
   mqtt.setClientId(nodeId);
   mqtt.setCredentials(MQTT_USER, MQTT_PASSWORD);
   mqtt.setWill(topicStatus, 1, true, willPayload);
@@ -217,7 +217,7 @@ void setup() {
   ota::begin(nodeId, sampler::pause, sampler::resume);
   safety::begin(publishSafety);  // before Wi-Fi: the button works from the start
 
-  WiFi.begin(WIFI_SSID, WIFI_PASSWORD);  // the core reconnects on its own after a drop
+  net::join();
   lastConnectMs = millis() - RECONNECT_MS;  // no back-off before the first connect attempt
 
   // The new timeout also applies to the core 0 idle task, which the system already watches.
@@ -227,6 +227,7 @@ void setup() {
 }
 
 void loop() {
+  net::maintain();
   ota::handle();
   uint32_t now = millis();
 
@@ -241,6 +242,7 @@ void loop() {
     lastConnectMs = now;
     // Drops the copies the client still holds: their age_s is out of date, and the backlog has every sample.
     mqtt.clearQueue(true);
+    net::findGateway(mqtt, nodeId);
     mqtt.connect();
   }
   deliver();

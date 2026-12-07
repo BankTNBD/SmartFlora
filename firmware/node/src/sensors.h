@@ -14,9 +14,10 @@ constexpr uint8_t PIN_ONEWIRE = 25;  // DS18B20 DATA
 constexpr uint8_t PIN_SDA = 21;      // BH1750 SDA
 constexpr uint8_t PIN_SCL = 22;      // BH1750 SCL
 constexpr uint8_t PIN_SOIL = 34;     // ADC1 only: ADC2 is unusable while Wi-Fi is on
-// Raw 12-bit values of a resistive probe (pins S, +, -): about 0 when dry, higher when wet. Wet measured in water.
+// Raw 12-bit values of a resistive probe (pins S, +, -): about 0 when dry, higher when wet. Wet measured in saturated,
+// drained soil, after the reading had settled (about 4 minutes).
 constexpr int SOIL_DRY_RAW = 0;
-constexpr int SOIL_WET_RAW = 1970;
+constexpr int SOIL_WET_RAW = 2680;
 // DS18B20 at 12 bits converts in at most 750 ms. A delay of N ticks can end almost one tick early, hence the margin.
 constexpr uint32_t DS_CONVERSION_MS = 760;
 
