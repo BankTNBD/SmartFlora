@@ -32,13 +32,13 @@ flowchart LR
     BH1750 -- GPIO --> NODE
 
     NODE -- "MQTT: JSON" --> GW
-    CAM -- HTTP --> GW
+    CAM -- "MQTT: JPEG" --> GW
     TANK --> GW
     GW --> ACT
 
-    GW <-- "HTTP + WebSocket" --> CLOUD
+    GW <-- "Firestore SDK (TLS)" --> CLOUD
     GW <-- "HTTPS: readings / advice" --> AI
-    CLOUD <-- "HTTP + WebSocket" --> DASH
+    CLOUD <-- "HTTPS: real-time" --> DASH
     GW -- "HTTPS" --> DISCORD
 ```
 
