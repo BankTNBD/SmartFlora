@@ -58,11 +58,18 @@ ESP32 DevKit; the pin labels on the board are the GPIO numbers.
 | Float switch, closed when the water is low (optional) | between the pin and GND | 33 | internal pull-up; unconnected reads as water ok. If yours closes when there **is** water, turn the float over |
 | LED on the DevKit | emergency stop latched | 2 | on the board, nothing to wire |
 
-All sensors take 3V3 and GND (the two switches only GND). `soil_moisture_pct` comes from the dry/wet constants in `sensors.h`: 0 (dry) to 1970 (measured in water) for the resistive probe in use. Replace them with the raw values of your own probe (a capacitive one reads higher when dry, so its dry value is the larger). A raw value of 0 is reported as `disconnected`, so a bone-dry resistive probe shows no value rather than 0 %.
+All sensors take 3V3 and GND (the two switches only GND). `soil_moisture_pct` comes from the dry/wet constants in `sensors.h`: 0 (dry) to 2680 (saturated, drained soil) for the resistive probe in use. Replace them with the raw values of your own probe (a capacitive one reads higher when dry, so its dry value is the larger). A raw value of 0 is reported as `disconnected`, so a bone-dry resistive probe shows no value rather than 0 %.
 
 ## Wi-Fi and MQTT settings
 
-Copy [`src/secrets.example.h`](src/secrets.example.h) to `src/secrets.h` (git-ignored) and fill in the Wi-Fi name/password, the gateway's IP and the MQTT user/password. Use an IP, not `smartflora-gw.local`, so give the Pi a fixed IP on the router. To update over Wi-Fi, also set `OTA_PASSWORD` (see below).
+Copy [`src/secrets.example.h`](src/secrets.example.h) to `src/secrets.h` (git-ignored) and fill in the Wi-Fi name/password, the gateway's IP and the MQTT user/password. To update over Wi-Fi, also set `OTA_PASSWORD` (see below).
+
+**Moving between networks** ([`src/net.h`](src/net.h), the camera has the same file):
+
+- `WIFI_MORE_NETWORKS` adds networks. A dropped one is tried again first, then each in turn, 15 s each.
+- Before every MQTT connect the node asks for `smartflora-gw.local` (mDNS; `MQTT_HOSTNAME` changes the name) and uses `MQTT_HOST` only if nothing answers. So the Pi's address may differ from one network to the next.
+- It cannot work on a network that keeps its clients apart (guest and many public or campus networks), and sign-in with a user name (WPA2-Enterprise) or a web page is not supported.
+- mDNS is not authenticated and MQTT is not encrypted here: on an untrusted network another device could pose as the gateway and read the MQTT password. Use your own networks, and the restricted user `smartflora-node`.
 
 ## Build and flash
 

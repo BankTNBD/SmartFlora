@@ -4,8 +4,12 @@
 #define WIFI_SSID "your-wifi-name"
 #define WIFI_PASSWORD "your-wifi-password"
 
-// Gateway IP address. Use the number rather than "smartflora-gw.local": give the Pi a fixed IP (DHCP reservation on
-// the router) and put it here.
+// More networks to try when the one above is not there, each as {"name", "password"}, with a comma after each. 2.4 GHz.
+// #define WIFI_MORE_NETWORKS {"phone-hotspot", "password"}, {"other-wifi", "password"},
+
+// The gateway is looked up as <MQTT_HOSTNAME>.local on whatever network the board joins ("smartflora-gw" unless set
+// here). MQTT_HOST, its IP address, is used when the name gets no answer.
+// #define MQTT_HOSTNAME "smartflora-gw"
 #define MQTT_HOST "192.168.1.50"
 // In production use the user "smartflora-node": the broker's ACL lets it send telemetry, status and safety and read its
 // acks only (gateway/README.md). "smartflora" can read and write everything.

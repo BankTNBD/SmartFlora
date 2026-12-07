@@ -1,6 +1,6 @@
 # Pot camera (ESP32-CAM)
 
-One AI-Thinker ESP32-CAM per pot. Every minute it publishes a 320x240 JPEG to `smartflora/v1/{node_id}/image` on the
+One AI-Thinker ESP32-CAM per pot. Every minute it publishes a 240x320 (portrait) JPEG to `smartflora/v1/{node_id}/image` on the
 gateway's Mosquitto; the gateway stores the newest one under that pot in Firestore and the dashboard shows it live
 (contracts/README.md, "Pot pictures"). `{node_id}` is the id of the pot's **sensor node**, not of the camera.
 
@@ -10,9 +10,14 @@ cp platformio.local.ini.example platformio.local.ini   # your serial port
 pio run -t upload && pio device monitor
 ```
 
-Serial shows `picture sent: 320x240, NNNN bytes` each cycle. Use `../cam-test` first to check a new board and its
+`secrets.h` may list more than one Wi-Fi (`WIFI_MORE_NETWORKS`), and the gateway is found as `smartflora-gw.local`, with
+`MQTT_HOST` as the fallback: see [the node's README](../node/README.md#wi-fi-and-mqtt-settings).
+
+Serial shows `picture sent: 240x320, NNNN bytes` each cycle. Use `../cam-test` first to check a new board and its
 cable, and to aim the camera (its `/stream` page).
 
+- The sensor captures 320x240 and the firmware turns it 90 degrees clockwise before sending. If the picture comes out
+  upside down, set `ROTATE_CLOCKWISE` to `false` in `src/main.cpp`.
 - The camera has its own MQTT client id (`cam-` + MAC) and no Last Will; the pot's online/offline stays the node's.
 - Change `IMAGE_MS` together with `image_interval_s` in the gateway config: the gateway drops pictures that arrive faster.
 - Check on the Pi: `mosquitto_sub -h localhost -u smartflora -P ... -t 'smartflora/v1/+/image' -C 1 | wc -c`
