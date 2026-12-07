@@ -7,6 +7,7 @@ internet outage delays them instead of losing them.
 
 Send a test message:  python alerts.py /etc/smartflora/gateway.toml
 """
+import collections
 import json
 import logging
 import queue
@@ -22,6 +23,7 @@ from control import FIELDS, LEVEL_STALE_S, NODE_STALE_S, pot_range
 log = logging.getLogger("alerts")
 
 CHECK_S = 5
+RECENT_EVENTS = 30  # kept in memory for the touchscreen
 # readings field -> the sensor behind it (contracts/common/common.schema.json `fault.sensor`)
 SENSORS = {"soil_moisture_pct": "soil", "soil_temp_c": "ds18b20", "air_temp_c": "dht22", "air_humidity_pct": "dht22",
            "light_lux": "bh1750"}
@@ -303,6 +305,7 @@ class Alerter:
         self.tracker = Tracker(gateway.outbox, self.cfg["hold_s"], self.cfg["repeat_s"])
         self.started = gateway.mono()
         self.posted = queue.SimpleQueue()  # events other threads want reported
+        self.recent = collections.deque(maxlen=RECENT_EVENTS)  # for the touchscreen: {ts, event, text}, oldest first
 
     def step(self):
         """Find what changed, queue it for the dashboard and Discord, and send what is waiting."""
@@ -341,6 +344,7 @@ class Alerter:
         for event in events:
             log.info("alert: %s", event)
             self.gateway.outbox.add(self.gateway._frame("alert", self.gateway.now(), event))
+            self.recent.append({"ts": self.gateway.now().timestamp(), "event": event, "text": describe(event, pots)})
         if self.discord:
             self.discord.add([f"**{self.title}**"] + [describe(e, pots) for e in events])
 

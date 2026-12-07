@@ -8,7 +8,7 @@ import logging
 import threading
 from datetime import timedelta
 
-from control import ACTUATORS, climate
+from control import ACTUATORS, MODES, climate
 from hardware import read_tank
 
 log = logging.getLogger("station")
@@ -50,6 +50,29 @@ class Station:
             self.controller.set_mode(mode)
             self.outbox.save("mode", self.controller.mode)
             self.report()
+
+    def set_mode_local(self, mode):
+        """The mode chosen on the touchscreen. Also queued for Firestore, so that the dashboard follows and the cloud's
+        copy does not put the old mode back. False for a mode that does not exist."""
+        if mode not in MODES:
+            return False
+        with self.lock:
+            self.set_mode(mode)
+            self.outbox.add(self.gateway._frame("mode", self.gateway.now(), {"mode": mode}))
+        return True
+
+    def local_command(self, actuator, on):
+        """A switch from the touchscreen: the controller's own rules apply, as for the dashboard. Returns None when
+        applied, else the error code (`not_manual_mode`, `low_water`, `emergency_stop`, ...). Nothing goes to the cloud
+        beyond the new control state, since there is no command document to answer."""
+        if actuator not in ACTUATORS:
+            return "bad_actuator"
+        with self.lock:
+            error = self.controller.command(actuator, bool(on))
+            if error:
+                log.info("touchscreen switch %s %s rejected: %s", actuator, "on" if on else "off", error)
+            self.report()
+            return error
 
     def set_pots(self, pots):
         with self.lock:

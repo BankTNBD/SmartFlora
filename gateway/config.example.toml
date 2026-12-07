@@ -80,3 +80,12 @@ tds_max_ppm = 1500
 #[discord]
 #bot_token = ""
 #channel_id = "" # in quotes
+
+# The touchscreen page (ui.py): remove the # signs to turn it on. Needs [hardware]. A Chromium kiosk on the Pi shows
+# http://localhost:8080 (kiosk/README). Settings changed there are saved to overrides.json next to this file and lie over
+# these values after a restart; this file itself is never rewritten. Set the PIN that opens the settings with
+#   .venv/bin/python ui.py set-pin /etc/smartflora/gateway.toml
+#[ui]
+#host = "127.0.0.1" # only this Pi. Another address opens the page to the network: it then needs the PIN for everything
+#port = 8080
+#allowed_hosts = [] # names the page may be reached by when host is not 127.0.0.1, e.g. ["smartflora-gw.local"]

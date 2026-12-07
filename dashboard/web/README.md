@@ -65,5 +65,7 @@ emulator with simulated hardware (see [`gateway/README.md`](../../gateway/README
 Drag and drop uses the browser's native drag events, which do not work on touch screens: the arrow buttons on each pot
 card do the same there. The 3D scene shows up to 9 pots per greenhouse.
 
-Not done yet: hosting config, a Content-Security-Policy (basic security headers are set in `next.config.ts`), and
-deleting old readings (history grows; a Firestore TTL policy on `readings` and `tank_readings` can expire it).
+## Production
+
+The app is a static export (`npm run build` writes `out/`). Hosting, the security headers and the Firestore TTL policies
+are in [`cloud/`](../../cloud/README.md), with the deploy commands. Not done yet: a Content-Security-Policy.

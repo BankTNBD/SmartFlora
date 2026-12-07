@@ -6,6 +6,7 @@
 
 // Gateway IP address (give the Pi a fixed IP, e.g. a DHCP reservation on the router).
 #define MQTT_HOST "192.168.1.50"
+// In production use the user "smartflora-cam": the broker's ACL lets it publish pictures only (gateway/README.md).
 #define MQTT_USER "smartflora"
 #define MQTT_PASSWORD "your-mqtt-password"
 

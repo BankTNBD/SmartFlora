@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+# Started by smartflora-kiosk.service on tty1: waits for the gateway's page, then shows it in Chromium full screen inside
+# cage (a Wayland compositor that runs one program and nothing else). Settings: /etc/smartflora/kiosk.env.
+set -u
+[ -f /etc/smartflora/kiosk.env ] && . /etc/smartflora/kiosk.env
+URL="${KIOSK_URL:-http://localhost:8080}"
+ROTATE="${KIOSK_ROTATE:-0}"      # quarter turns clockwise, 0 to 3, for a screen mounted sideways (the page turns itself)
+DATA=/var/lib/smartflora-kiosk
+BROWSER="$(command -v chromium || command -v chromium-browser)" || { echo "Chromium is not installed" >&2; exit 1; }
+
+# The page answers a few seconds after the gateway starts. Give up waiting after 5 minutes and start anyway.
+for _ in $(seq 150); do
+  curl -fs -o /dev/null --max-time 2 "$URL/" && break
+  sleep 2
+done
+
+rm -f "$DATA"/Singleton*         # left behind by a Chromium that was killed
+# cage has no rotation option, so the page turns itself: ?rotate=N makes it draw sideways and the touch follows
+case "$ROTATE" in 1|2|3) SHOW="$URL/?rotate=$ROTATE" ;; *) SHOW="$URL" ;; esac
+
+exec cage -s -d -- "$BROWSER" \
+  --kiosk --ozone-platform=wayland --user-data-dir="$DATA" --disk-cache-dir=/tmp/smartflora-kiosk-cache \
+  --noerrdialogs --disable-infobars --no-first-run --no-default-browser-check --disable-session-crashed-bubble \
+  --disable-sync --disable-translate --disable-features=Translate,TranslateUI,MediaRouter --password-store=basic \
+  --disable-pinch --overscroll-history-navigation=0 --touch-events=enabled \
+  "$SHOW"

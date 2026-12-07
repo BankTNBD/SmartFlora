@@ -23,10 +23,16 @@ def watch(sink, station):
 
         return on_snapshot
 
+    # The gateway document changes about every 30 s (the gateway writes `tank` and `control` into it), so the mode is
+    # applied only when the cloud's value changes. Applied every time, it would undo a mode chosen on the touchscreen
+    # before the choice reached Firestore.
+    cloud_mode = {"seen": None}
+
     def gateway_doc(docs, changes):
         for d in docs:
             mode = ((d.to_dict() or {}).get("control_config") or {}).get("mode")
-            if mode:
+            if mode and mode != cloud_mode["seen"]:
+                cloud_mode["seen"] = mode
                 station.set_mode(mode)
 
     def nodes(docs, changes):
