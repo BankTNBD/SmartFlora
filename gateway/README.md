@@ -65,7 +65,7 @@ to it. `gateway_id` is `gw-` plus the 12 hex digits of the Pi's MAC address, set
 | `gateways/{gateway_id}/alerts/{frame_id}` | Every alert (`ts`, `kind`, `state` `raised`/`cleared`, and `node_id`, `metric`, `sensor`, `value`, `limit` where they apply; `watering`, `ventilation` and their confidences for `ai_advice`) |
 | `gateways/{gateway_id}/commands/{command_id}` | Written by the dashboard (`actuator`, `state`, `ts`, `ttl_s`); the gateway adds `result` (`ts`, `status`, `error_code`) |
 | `gateways/{gateway_id}/nodes/{node_id}` | One document per node (one pot): `latest` (`ts`, `node_id`, `readings`, `faults`; replaced whole each time) and `status` (`state`, `ts`). Its `config` (name, plant, optimal ranges) belongs to the dashboard |
-| `gateways/{gateway_id}/nodes/{node_id}/camera/latest` | The pot's newest picture from its ESP32-CAM: `ts`, `node_id`, `jpeg` (bytes, replaced each time; written directly, not through the outbox) |
+| `gateways/{gateway_id}/cameras/{camera_id}` | A camera's newest picture: `ts`, `jpeg` (bytes, replaced each time; written directly, not through the outbox). Its `node_id`, the pot it watches, belongs to the dashboard |
 | `gateways/{gateway_id}/nodes/{node_id}/readings/{frame_id}` | One document per uploaded sample of that node, for the history charts and CSV export |
 
 Each node keeps its own `latest`, so several nodes under one gateway do not overwrite each other. A reader merges them:
@@ -113,7 +113,8 @@ transistor that pulls the input low (this one needs `active_low = false`).
   to switch them on are rejected as `emergency_stop` and auto mode waits. While any node reports low water, the pump is
   off. On release, manual mode leaves everything off; auto mode carries on at once and may start the pump again.
   The state is kept across restarts of this service and still counts if the node goes silent. If a node that last said
-  stop or low water is taken out for good, clear its retained message (with the broker's user and password):
+  stop or low water is taken out for good, clear its retained message (with the broker's user and password). Deleting the pot
+  on the dashboard does not do this:
 
   ```bash
   mosquitto_pub -h localhost -u smartflora -P 'MQTT_PASSWORD' -t 'smartflora/v1/NODE_ID/safety' -r -n

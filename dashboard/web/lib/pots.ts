@@ -54,3 +54,7 @@ export function moveBy(order: string[], id: string, step: -1 | 1): string[] {
   [next[i], next[j]] = [next[j], next[i]];
   return next;
 }
+
+/** What is left of a deleted pot when its node's last "offline" is delivered again: a status and nothing else. */
+export const isLeftover = (d: { latest?: unknown; config?: unknown; status?: { state?: unknown } }) =>
+  !d.latest && !d.config && d.status?.state === "offline";

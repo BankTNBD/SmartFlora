@@ -1,7 +1,7 @@
 // Pot camera: an AI-Thinker ESP32-CAM that publishes a small JPEG of one pot to the gateway's Mosquitto:
-//   smartflora/v1/{POT_NODE_ID}/image   QoS 0, not retained, every IMAGE_MS, payload = the JPEG bytes
-// It is a separate device from the pot's sensor node but publishes under that node's id (secrets.h), so the
-// picture belongs to the pot. The gateway keeps only the newest picture (contracts/README.md, "Pot pictures").
+//   smartflora/v1/{cam-id}/image   QoS 0, not retained, every IMAGE_MS, payload = the JPEG bytes
+// It publishes under its own id ("cam-" + MAC); which pot it watches is chosen on the dashboard, so the same build
+// fits every camera. The gateway keeps only the newest picture (contracts/README.md, "Pot pictures").
 // The picture is turned 90 degrees (rotate.h) before it is sent: the sensor itself can only mirror and flip.
 // The camera has its own MQTT client id and no Last Will: the pot's online/offline status stays the node's.
 // New firmware can be pushed over Wi-Fi (ota.h).
@@ -18,7 +18,7 @@
 #include "rotate.h"
 #include "secrets.h"  // copy secrets.example.h
 
-constexpr char FW_VERSION[] = "0.5.0";  // raise on every release: printed at boot and announced over mDNS
+constexpr char FW_VERSION[] = "0.6.0";  // raise on every release: printed at boot and announced over mDNS
 constexpr uint32_t IMAGE_MS = 60000;  // keep in step with image_interval_s in the gateway config
 constexpr uint32_t RECONNECT_MS = 5000;
 constexpr uint32_t WATCHDOG_S = 30;  // a loop() that stops coming round for this long restarts the camera
@@ -160,7 +160,7 @@ void setup() {
   uint8_t mac[6];
   WiFi.macAddress(mac);
   snprintf(clientId, sizeof(clientId), "cam-%02x%02x%02x%02x%02x%02x", mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
-  snprintf(topicImage, sizeof(topicImage), "smartflora/v1/%s/image", POT_NODE_ID);
+  snprintf(topicImage, sizeof(topicImage), "smartflora/v1/%s/image", clientId);
   Serial.printf("%s -> %s, firmware %s\n", clientId, topicImage, FW_VERSION);
 
   mqtt.setClientId(clientId);

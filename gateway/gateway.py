@@ -32,6 +32,7 @@ import settings
 log = logging.getLogger("gateway")
 
 NODE_ID = re.compile(r"^node-[0-9a-f]{12}$")
+CAMERA_ID = re.compile(r"^cam-[0-9a-f]{12}$")
 GATEWAY_ID = re.compile(r"^gw-[0-9a-f]{12}$")
 # The repo layout is kept on the Pi (~/gateway next to ~/contracts), so the contract is read from there.
 COMMON_SCHEMA = Path(__file__).resolve().parent.parent / "contracts" / "common" / "common.schema.json"
@@ -188,12 +189,12 @@ class Gateway:
     def __init__(self, outbox, interval_s, spec=None, image_interval_s=60, publish=None):
         self.spec = spec or Spec()
         self.outbox = outbox
-        self.publish = publish  # publish(topic, payload), for the telemetry acks
+        self.publish = publish  # publish(topic, payload, retain=False), for the telemetry acks and forget()
         self.interval_s = interval_s
         self.image_interval_s = image_interval_s
         self.last_kept = {}  # node_id -> monotonic sample time of the last telemetry frame queued
-        self.last_image = {}  # node_id -> monotonic time of the last image kept
-        self.images = {}  # node_id -> (ts, jpeg): the newest image not yet uploaded; images skip the outbox
+        self.last_image = {}  # camera_id -> monotonic time of the last image kept
+        self.images = {}  # camera_id -> (ts, jpeg): the newest image not yet uploaded; images skip the outbox
         self.images_lock = threading.Lock()
         self.latest = {}  # node_id -> (monotonic sample time, readings): every fresh sample, for the control loop
         self.offline = set()  # nodes whose last status was "offline"
@@ -208,10 +209,13 @@ class Gateway:
         """One MQTT message. Never raises: a bad message is logged and dropped."""
         try:
             _, version, node_id, kind = topic.split("/")
-            if version != "v1" or not NODE_ID.match(node_id):
+            # Pictures come from a camera under its own id, everything else from a sensor node.
+            if version != "v1" or not (CAMERA_ID if kind == "image" else NODE_ID).match(node_id):
                 raise Invalid("unexpected topic")
             if kind == "image":  # binary JPEG, not JSON
                 self._image(raw, node_id)
+                return
+            if kind == "status" and not raw:  # forget() clearing the retained status, coming back to us
                 return
             if kind == "safety" and not raw:  # the retained state was cleared: the node is gone for good
                 self._safety(None, node_id)
@@ -229,30 +233,42 @@ class Gateway:
         except sqlite3.Error:  # no ack goes out, so the node sends a sample again
             log.exception("could not store %s", topic)
 
-    def _image(self, raw, node_id):
-        """The pot's camera (an ESP32-CAM publishing under the pot's node id). Only the newest image is of use, so
-        images are not queued: one waits in memory for the uploader and is replaced by the next, and a lost one is
-        simply dropped."""
+    def _image(self, raw, camera_id):
+        """A pot camera (ESP32-CAM). Which pot it watches is chosen on the dashboard and is of no concern here. Only the
+        newest image is of use, so images are not queued: one waits in memory for the uploader and is replaced by the
+        next, and a lost one is simply dropped."""
         if not (4 <= len(raw) <= MAX_IMAGE) or raw[:2] != b"\xff\xd8" or raw[-2:] != b"\xff\xd9":
             raise Invalid(f"not a JPEG of at most {MAX_IMAGE} bytes ({len(raw)} bytes)")
         now = self.mono()
-        last = self.last_image.get(node_id)
+        last = self.last_image.get(camera_id)
         if last is not None and now - last < self.image_interval_s:
             return
-        self.last_image[node_id] = now
+        self.last_image[camera_id] = now
         with self.images_lock:
-            self.images[node_id] = (self.now(), bytes(raw))
+            self.images[camera_id] = (self.now(), bytes(raw))
 
     def take_images(self):
-        """The images waiting for upload as [(node_id, ts, jpeg)], emptying the queue."""
+        """The images waiting for upload as [(camera_id, ts, jpeg)], emptying the queue."""
         with self.images_lock:
             items, self.images = self.images, {}
-        return [(n, ts, jpeg) for n, (ts, jpeg) in items.items()]
+        return [(c, ts, jpeg) for c, (ts, jpeg) in items.items()]
 
     def node_readings(self):
         """Copies of (latest readings per node, offline nodes), for the control loop on another thread."""
         with self.nodes_lock:
             return dict(self.latest), set(self.offline)
+
+    def forget(self, node_id):
+        """The pot was deleted on the dashboard. The broker's retained status is cleared, or the next restart would
+        bring the pot back as an offline one. Its safety state is left alone: a web page must not release a stop."""
+        if not NODE_ID.match(node_id):
+            return
+        with self.nodes_lock:
+            self.latest.pop(node_id, None)
+            self.offline.discard(node_id)
+        self.last_kept.pop(node_id, None)  # should the node come back, its first sample is uploaded at once
+        if self.publish:
+            self.publish(f"smartflora/v1/{node_id}/status", "", retain=True)
 
     def node_safety(self):
         """(emergency stop, low water) as the nodes report them: true while any node says so, also one that has
@@ -341,8 +357,9 @@ class FirestoreSink:
     every alert in .../alerts.
 
     A gateway is the grouping unit (one greenhouse) and a node is one pot. The gateway only ever writes `latest` and
-    `status` on a node document and `tank` and `control` on its own, which it otherwise creates empty: `name`, `layout`,
-    `positions`, `control_config` and `config` (plant, ranges) belong to the dashboard and are never touched here.
+    `status` on a node document, `ts` and `jpeg` on a camera document and `tank` and `control` on its own, which it
+    otherwise creates empty: `name`, `layout`, `positions`, `control_config`, `config` (plant, ranges) and a camera's
+    `node_id` belong to the dashboard and are never touched here.
     """
 
     def __init__(self, gateway_id, key_file=None, db=None, project_id=None, retention_days=DEFAULT_RETENTION_DAYS):
@@ -408,10 +425,11 @@ class FirestoreSink:
             raise PermanentError(str(e)) from e
         self.created = True
 
-    def write_image(self, node_id, ts, jpeg):
-        """The pot's newest picture, gateways/{gateway_id}/nodes/{node_id}/camera/latest (replaced each time)."""
-        node = self.gateway.collection("nodes").document(node_id)
-        node.collection("camera").document("latest").set({"ts": ts, "node_id": node_id, "jpeg": jpeg})
+    def write_image(self, camera_id, ts, jpeg):
+        """A camera's newest picture, gateways/{gateway_id}/cameras/{camera_id}. The document's `node_id` (the pot it
+        watches) belongs to the dashboard, so only the picture and its time are replaced."""
+        camera = self.gateway.collection("cameras").document(camera_id)
+        camera.set({"ts": ts, "jpeg": jpeg}, merge=["ts", "jpeg"])
 
 
 def write_each(outbox, sink, ns, frames):
@@ -461,13 +479,13 @@ def flush(outbox, sink):
 
 
 def image_forever(gateway, sink, stop):
-    """Upload the newest pot images. A failed upload is dropped: the next picture replaces it anyway."""
+    """Upload the newest camera images. A failed upload is dropped: the next picture replaces it anyway."""
     while not stop.wait(1):
-        for node_id, ts, jpeg in gateway.take_images():
+        for camera_id, ts, jpeg in gateway.take_images():
             try:
-                sink.write_image(node_id, ts, jpeg)
+                sink.write_image(camera_id, ts, jpeg)
             except Exception:
-                log.exception("image upload for %s failed; dropped", node_id)
+                log.exception("image upload for %s failed; dropped", camera_id)
 
 
 def configure_mqtt(client, mqtt_cfg):
@@ -513,7 +531,7 @@ def main(config_path):
     # Clean session: Mosquitto holds nothing while the gateway is down. The nodes keep what was not acknowledged and send
     # it again with an age_s that is still right, which a copy held by the broker would not have.
     client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id="smartflora-gateway", clean_session=True)
-    gateway.publish = lambda topic, payload: client.publish(topic, payload, qos=1)
+    gateway.publish = lambda topic, payload, retain=False: client.publish(topic, payload, qos=1, retain=retain)
     host, port = configure_mqtt(client, cfg["mqtt"])
     client.reconnect_delay_set(1, 30)
 

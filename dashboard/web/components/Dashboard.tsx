@@ -17,8 +17,9 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Skeleton } from "@/components/ui/skeleton";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { saveArchived, saveGatewayName, saveLayout, savePlant, savePositions, savePotName, saveRange } from "@/lib/actions";
-import { type Greenhouse, useAlertHistory, useCamera, useGreenhouses, useHistory, usePlantTypes, usePots } from "@/lib/farm";
+import { deletePot, pairCamera, saveArchived, saveGatewayName, saveLayout, savePlant, savePositions, savePotName, saveRange } from "@/lib/actions";
+import { type Greenhouse, useAlertHistory, useCameras, useGreenhouses, useHistory, usePlantTypes, usePots } from "@/lib/farm";
+import { cameraOfPot, pictureAge } from "@/lib/cameras";
 import { type Lang, localeOf, translate } from "@/lib/i18n";
 import { MAX_SCENE_POTS, METRICS, rangeOf, type Metric } from "@/lib/model";
 import { modelFor, plantName, rangesFor } from "@/lib/plants";
@@ -29,6 +30,8 @@ import { cn } from "@/lib/utils";
 import AlertHistory from "./AlertHistory";
 import AppHeader from "./AppHeader";
 import Brand from "./Brand";
+import CameraList from "./CameraList";
+import ConfirmButton from "./ConfirmButton";
 import HistoryChart from "./HistoryChart";
 import RangeEditor from "./RangeEditor";
 import Section from "./Section";
@@ -101,7 +104,8 @@ export default function Dashboard({ user, initialPotId = null }: { user: User; i
   const ghPots = useMemo(() => (gh ? orderPots(pots[gh.id] ?? [], gh.layout).filter((p) => !p.archived) : []), [gh, pots]);
   const ghArchived = useMemo(() => (gh ? (pots[gh.id] ?? []).filter((p) => p.archived).sort((a, b) => a.id.localeCompare(b.id)) : []), [gh, pots]);
   const pot = ghPots.find((p) => p.id === selected) ?? null;
-  const image = useCamera(gh?.id ?? null, pot?.id ?? null);
+  const cameras = useCameras(gh?.id ?? null);
+  const image = pot ? (cameraOfPot(cameras, pot.id)?.image ?? null) : null;
   const { samples, error: histError } = useHistory(gh?.id ?? null, pot?.id ?? null, WINDOWS[win], now);
 
   const events = useMemo(
@@ -205,6 +209,17 @@ export default function Dashboard({ user, initialPotId = null }: { user: User; i
   const healthText = (p: Pot) => (!isLive(p, now) ? t("offline") : badCount(p, now) === 0 ? t("health_ok") : t("health_n", { n: badCount(p, now) }));
   const plantOptions = [...(types.some((x) => x.id === pot?.plant) || !pot ? [] : [{ id: pot.plant, label: spName(pot) }]), ...types.map((x) => ({ id: x.id, label: plantName(types, x.id, lang, (id) => t("sp_" + id)) }))];
 
+  // Only an offline pot can be deleted: one that is still sending would be back within seconds.
+  const deleteButton = (p: Pot) =>
+    gh && !isLive(p, now) ? (
+      <ConfirmButton
+        title={t("del_title", { n: potName(p) })} description={t("del_confirm")} confirm={t("del")} cancel={t("pt_cancel")}
+        onConfirm={() => run(deletePot(gh.id, p.id, cameras.filter((c) => c.nodeId === p.id).map((c) => c.id)))}
+      >
+        {t("del")}
+      </ConfirmButton>
+    ) : null;
+
   // Everything about the selected pot: name, plant, status, camera, readings with their ranges, and history.
   const panel = gh && pot ? (
     <div className="space-y-4">
@@ -242,7 +257,10 @@ export default function Dashboard({ user, initialPotId = null }: { user: User; i
       </div>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <Link className="text-sm text-muted-foreground hover:text-primary" href="/plants">{t("pt_manage")}</Link>
-        <Button type="button" variant="outline" size="sm" title={t("archive_hint")} onClick={() => run(saveArchived(gh.id, pot.id, true))}>{t("archive")}</Button>
+        <div className="flex gap-2">
+          <Button type="button" variant="outline" size="sm" title={t("archive_hint")} onClick={() => run(saveArchived(gh.id, pot.id, true))}>{t("archive")}</Button>
+          {deleteButton(pot)}
+        </div>
       </div>
 
       <Card size="sm">
@@ -252,12 +270,7 @@ export default function Dashboard({ user, initialPotId = null }: { user: User; i
             <>
               {/* eslint-disable-next-line @next/next/no-img-element -- a data: URL from Firestore, nothing to optimise */}
               <img src={image.src} alt={t("cam_title")} className="block h-auto w-full rounded-lg bg-black/5" />
-              <div className="mt-2 text-sm text-muted-foreground">
-                {(() => {
-                  const sec = Math.max(0, Math.round((now - image.ts.getTime()) / 1000));
-                  return `${sec < 120 ? t("cam_age", { s: sec }) : t("cam_age_min", { m: Math.round(sec / 60) })}${sec > 300 ? " · " + t("cam_stale") : ""}`;
-                })()}
-              </div>
+              <div className="mt-2 text-sm text-muted-foreground">{pictureAge(t, now, image.ts)}</div>
             </>
           ) : (
             <div className="text-sm text-muted-foreground">{t("cam_none")}</div>
@@ -478,12 +491,19 @@ export default function Dashboard({ user, initialPotId = null }: { user: User; i
                     {ghArchived.map((p) => (
                       <div key={p.id} className="flex flex-wrap items-center justify-between gap-2.5 text-sm">
                         <span>{potName(p)} · {spName(p)}</span>
-                        <Button type="button" variant="outline" size="sm" onClick={() => run(saveArchived(gh.id, p.id, false))}>{t("unarchive")}</Button>
+                        <div className="flex gap-2">
+                          <Button type="button" variant="outline" size="sm" onClick={() => run(saveArchived(gh.id, p.id, false))}>{t("unarchive")}</Button>
+                          {deleteButton(p)}
+                        </div>
                       </div>
                     ))}
                   </CollapsibleContent>
                 </Collapsible>
               )}
+              <CameraList
+                cameras={cameras} pots={pots[gh.id] ?? []} now={now} potName={potName} t={t}
+                onPair={(id, nodeId, others) => run(pairCamera(gh.id, id, nodeId, others))}
+              />
                 </div>
               )}
             </div>

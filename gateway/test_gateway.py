@@ -270,8 +270,8 @@ class FakeRef:
         self.path = path
         self.sets = sets if sets is not None else []
 
-    def set(self, data):
-        self.sets.append((self.path, data))
+    def set(self, data, merge=None):
+        self.sets.append((self.path, data, merge))
 
     def collection(self, name):
         return FakeRef(self.path + "/" + name, self.sets)
@@ -300,13 +300,14 @@ class FakeDb(FakeRef):
 
 
 JPEG = b"\xff\xd8" + b"\x00" * 100 + b"\xff\xd9"
-IMAGE_TOPIC = f"smartflora/v1/{NODE}/image"
+CAMERA = "cam-a4cf12b07e99"
+IMAGE_TOPIC = f"smartflora/v1/{CAMERA}/image"
 
 
 class ImageTest(Base):
     def test_image_is_kept_for_upload(self):
         self.g.handle(IMAGE_TOPIC, JPEG)
-        self.assertEqual(self.g.take_images(), [(NODE, self.g.now(), JPEG)])
+        self.assertEqual(self.g.take_images(), [(CAMERA, self.g.now(), JPEG)])
         self.assertEqual(self.g.take_images(), [])
         self.assertEqual(self.queued(), [])  # images skip the outbox
 
@@ -315,7 +316,7 @@ class ImageTest(Base):
             self.g.handle(IMAGE_TOPIC, raw)
         self.assertEqual(self.g.take_images(), [])
 
-    def test_images_are_throttled_per_node(self):
+    def test_images_are_throttled_per_camera(self):
         other = b"\xff\xd8" + b"\x01" * 10 + b"\xff\xd9"
         self.g.handle(IMAGE_TOPIC, JPEG)
         self.clock = 59
@@ -332,11 +333,31 @@ class ImageTest(Base):
         self.g.handle(IMAGE_TOPIC, newer)
         self.assertEqual([i[2] for i in self.g.take_images()], [newer])
 
-    def test_sink_replaces_the_pots_latest_image(self):
+    def test_pictures_come_from_cameras_and_everything_else_from_nodes(self):
+        self.g.handle(f"smartflora/v1/{NODE}/image", JPEG)
+        self.g.handle(f"smartflora/v1/{CAMERA}/status", json.dumps({"node_id": CAMERA, "state": "online"}))
+        self.assertEqual(self.g.take_images(), [])
+        self.assertEqual(self.queued(), [])
+
+    def test_sink_replaces_the_picture_and_keeps_the_pairing(self):
         db = FakeDb()
         ts = datetime(2026, 11, 19, 12, 0, 0, tzinfo=timezone.utc)
-        gw.FirestoreSink(GW, db=db).write_image(NODE, ts, JPEG)
-        self.assertEqual(db.sets, [(f"/gateways/{GW}/nodes/{NODE}/camera/latest", {"ts": ts, "node_id": NODE, "jpeg": JPEG})])
+        gw.FirestoreSink(GW, db=db).write_image(CAMERA, ts, JPEG)
+        self.assertEqual(db.sets, [(f"/gateways/{GW}/cameras/{CAMERA}", {"ts": ts, "jpeg": JPEG}, ["ts", "jpeg"])])
+
+
+class ForgetTest(Base):
+    def test_a_deleted_pot_is_dropped_and_its_retained_status_cleared(self):
+        sent = []
+        self.g.publish = lambda topic, payload, retain=False: sent.append((topic, payload, retain))
+        self.g.handle(STATUS_TOPIC, json.dumps({"node_id": NODE, "state": "offline"}))
+        self.g.handle(SAFETY_TOPIC, switches(estop=True))
+        self.g.forget(NODE)
+        self.assertEqual(sent, [(STATUS_TOPIC, "", True)])
+        self.assertEqual(self.g.node_readings(), ({}, set()))
+        self.assertEqual(self.g.node_safety(), (True, False))  # a stop is not released from the web
+        with self.assertNoLogs("gateway", "WARNING"):
+            self.g.handle(STATUS_TOPIC, b"")  # our own clear comes back
 
 
 class SinkTest(unittest.TestCase):

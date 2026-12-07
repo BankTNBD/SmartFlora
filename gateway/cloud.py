@@ -36,6 +36,9 @@ def watch(sink, station):
                 station.set_mode(mode)
 
     def nodes(docs, changes):
+        for change in changes:
+            if change.type.name == "REMOVED":
+                station.gateway.forget(change.document.id)
         station.set_pots({d.id: (d.to_dict() or {}).get("config") or {} for d in docs})
 
     def plant_types(docs, changes):

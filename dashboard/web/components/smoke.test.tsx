@@ -5,7 +5,7 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 
 vi.mock("next/dynamic", () => ({ default: () => () => null }));
 vi.mock("@/lib/firebase", () => ({ db: null, auth: null, configured: true }));
-vi.mock("@/lib/actions", () => ({ saveGatewayName: vi.fn(), saveLayout: vi.fn(), savePlant: vi.fn(), saveArchived: vi.fn(), saveMode: vi.fn(), sendCommand: vi.fn(), newCommandId: vi.fn(), savePlantType: vi.fn(), deletePlantType: vi.fn(), savePotName: vi.fn(), saveRange: vi.fn() }));
+vi.mock("@/lib/actions", () => ({ saveGatewayName: vi.fn(), saveLayout: vi.fn(), savePlant: vi.fn(), saveArchived: vi.fn(), saveMode: vi.fn(), sendCommand: vi.fn(), newCommandId: vi.fn(), savePlantType: vi.fn(), deletePlantType: vi.fn(), savePotName: vi.fn(), saveRange: vi.fn(), pairCamera: vi.fn(), deletePot: vi.fn() }));
 const { ts } = vi.hoisted(() => ({ ts: new Date() }));
 const mint = {
   id: "mint1", name: { th: "สะระแหน่", en: "" }, ranges: { soil: [40, 60], temp: [10, 35], hum: [50, 80], lux: [5000, 20000] },
@@ -35,7 +35,10 @@ vi.mock("@/lib/farm", async () => {
     { id: "2", gateway: "gw-e45f011b7cc8", ts, kind: "water_low", raised: false, nodeId: null, metric: null, sensor: null, value: 60, limit: 20 },
   ], error: null }),
   useTankHistory: () => ({ samples: [], error: null }),
-  useCamera: () => ({ src: "data:image/jpeg;base64,/9j/2Q==", ts }),
+  useCameras: () => [
+    { id: "cam-00000000aaaa", nodeId: "node-b", image: { src: "data:image/jpeg;base64,/9j/2Q==", ts } },
+    { id: "cam-00000000bbbb", nodeId: null, image: null },
+  ],
   useHistory: () => ({ samples: [{ ts: new Date(Date.now() - 60000), readings: { soil_moisture_pct: 58 } }, { ts, readings: { soil_moisture_pct: 60 } }], error: null }),
   };
 });
@@ -61,7 +64,6 @@ describe("Dashboard smoke render", () => {
     expect(html).toContain("กระถางที่ซ่อนไว้ (1)"); // the archived pot is only offered for restoring
     expect(html).not.toContain("Old test pot"); // no card, alert or log line (the hidden list is collapsed)
     expect(html).not.toContain("DEMO");
-    expect(html).not.toContain("กล้อง");
   });
 
   it("shows a hint instead of pot details until a pot is clicked", () => {
@@ -81,6 +83,18 @@ describe("Dashboard smoke render", () => {
     const html = render(<Dashboard user={{ email: "a@b.c", signOut: () => {} }} initialPotId="node-a" />);
     for (const text of ["ประวัติการแจ้งเตือน", "ความชื้นดินต่ำ 41.5 % (เกณฑ์ 55 %)", "ระดับน้ำกลับมาปกติ", "เปิดตั้งแต่", "ประวัติปั๊มและพัดลม"]) expect(html).toContain(text);
     expect(html.replaceAll("<!-- -->", "")).toContain("ต่ำสุด 58.0 · เฉลี่ย 59.0 · สูงสุด 60.0");
+  });
+
+  it("offers to delete an offline pot only", () => {
+    expect(render(<Dashboard user={{ email: "a@b.c", signOut: () => {} }} initialPotId="node-b" />)).toContain("ลบกระถาง");
+    expect(render(<Dashboard user={{ email: "a@b.c", signOut: () => {} }} initialPotId="node-a" />)).not.toContain("ลบกระถาง");
+  });
+
+  it("lists the cameras, the one without a node first", () => {
+    const html = render(<Dashboard user={{ email: "a@b.c", signOut: () => {} }} />).replaceAll("<!-- -->", "");
+    expect(html).toContain("ยังไม่มี node เชื่อม");
+    expect(html.indexOf("กล้อง BBBB")).toBeGreaterThan(-1);
+    expect(html.indexOf("กล้อง BBBB")).toBeLessThan(html.indexOf("กล้อง AAAA"));
   });
 
   it("links to the plant types page", () => {

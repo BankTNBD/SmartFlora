@@ -1,12 +1,13 @@
 "use client";
-import { Bytes, collection, doc, limit, onSnapshot, orderBy, query, Timestamp, where, type DocumentData } from "firebase/firestore";
+import { Bytes, collection, limit, onSnapshot, orderBy, query, Timestamp, where, type DocumentData } from "firebase/firestore";
 import { useEffect, useMemo, useRef, useState } from "react";
+import type { Camera } from "./cameras";
 import { db } from "./firebase";
 import { toAlert, type AlertEntry } from "./history";
 import { METRICS, validRange, type MetricKey, type Ranges } from "./model";
 import { toPos, type Pos } from "./layout";
 import { buildCatalog, DEFAULT_SPECIES, defaultRanges, toPlantTypeDoc, type PlantTypeDoc } from "./plants";
-import type { Pot, Readings } from "./pots";
+import { isLeftover, type Pot, type Readings } from "./pots";
 import { isMode, toCommand, toControl, toTank, type Command, type Control, type Mode, type Tank } from "./station";
 
 /** A greenhouse = one gateway. `name`, `layout`, `positions` and `desiredMode` are the dashboard's; `tank` and `control` the gateway's. */
@@ -134,7 +135,7 @@ export function usePots(gatewayIds: string[]) {
       onSnapshot(
         collection(db, "gateways", gw, "nodes"),
         (snap) => {
-          const list = snap.docs.map((d) => toPot(d.id, d.data()));
+          const list = snap.docs.filter((d) => !isLeftover(d.data())).map((d) => toPot(d.id, d.data()));
           const fresh: FarmEvent[] = [];
           for (const p of list) {
             const k = gw + "/" + p.id;
@@ -268,31 +269,33 @@ export function useAlertHistory(gatewayIds: string[]) {
   return { alerts, error };
 }
 
-/** A pot's newest picture, from its own ESP32-CAM. */
-export interface PotImage {
-  src: string; // data: URL
-  ts: Date;
-}
-
-/** The pot's newest picture, live; null until one has arrived. */
-export function useCamera(gatewayId: string | null, nodeId: string | null) {
-  const key = gatewayId && nodeId ? gatewayId + "/" + nodeId : null;
-  const [state, setState] = useState<{ key: string; image: PotImage | null }>({ key: "", image: null });
+/** A greenhouse's cameras with their newest pictures, live. */
+export function useCameras(gatewayId: string | null): Camera[] {
+  const [state, setState] = useState<{ key: string; cameras: Camera[] }>({ key: "", cameras: [] });
 
   useEffect(() => {
-    if (!gatewayId || !nodeId || !key) return;
+    if (!gatewayId) return;
     return onSnapshot(
-      doc(db, "gateways", gatewayId, "nodes", nodeId, "camera", "latest"),
+      collection(db, "gateways", gatewayId, "cameras"),
       (snap) => {
-        const d = snap.data();
-        const ts = toDate(d?.ts);
-        setState({ key, image: d && ts && d.jpeg instanceof Bytes ? { src: "data:image/jpeg;base64," + d.jpeg.toBase64(), ts } : null });
+        const cameras = snap.docs
+          .map((d): Camera => {
+            const data = d.data();
+            const ts = toDate(data.ts);
+            return {
+              id: d.id,
+              nodeId: typeof data.node_id === "string" ? data.node_id : null,
+              image: ts && data.jpeg instanceof Bytes ? { src: "data:image/jpeg;base64," + data.jpeg.toBase64(), ts } : null,
+            };
+          })
+          .sort((a, b) => a.id.localeCompare(b.id));
+        setState({ key: gatewayId, cameras });
       },
-      () => setState({ key, image: null }), // no picture is not an error worth a banner; denied is reported by the other reads
+      () => setState({ key: gatewayId, cameras: [] }), // no picture is not an error worth a banner; denied is reported by the other reads
     );
-  }, [key, gatewayId, nodeId]);
+  }, [gatewayId]);
 
-  return state.key === key ? state.image : null;
+  return useMemo(() => (state.key === gatewayId ? state.cameras : []), [state, gatewayId]);
 }
 
 /** The plant types: the built-ins plus whatever is saved in Firestore. `error` is set when they cannot be read (the built-ins still work). */

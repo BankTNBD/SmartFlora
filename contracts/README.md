@@ -60,13 +60,13 @@ Transport is MQTT through Mosquitto on the gateway. These topics use QoS 1.
 
 One sample is in flight at a time, so samples arrive in order, which the de-duplication relies on. The gateway uses a clean MQTT session: the broker holds nothing for it while it is down, because a held copy would carry an out-of-date `age_s`. The node keeps the data instead, and likewise discards the MQTT client's own unsent copies before it reconnects.
 
-**Pot pictures.** Each pot may have an ESP32-CAM of its own. It is a separate device, but it publishes under the id of the pot it watches (set in its `secrets.h`), so the picture belongs to that pot.
+**Pot pictures.** Each pot may have an ESP32-CAM of its own. It is a separate device and publishes under its own id, `cam-` + its MAC (12 hex digits). Which pot it watches is chosen on the dashboard, where a new camera is listed as not linked to a node; the gateway does not need to know.
 
 | Topic | Retained | QoS | Payload | Sent when |
 |---|---|---|---|---|
-| `smartflora/v1/{node_id}/image` | no | 0 | one JPEG (binary, at most 600,000 bytes; QVGA turned to 240x320 portrait, about 10-20 KB) | every minute or so |
+| `smartflora/v1/{camera_id}/image` | no | 0 | one JPEG (binary, at most 600,000 bytes; QVGA turned to 240x320 portrait, about 10-20 KB) | every minute or so |
 
-There is no JSON schema: the gateway checks the JPEG start/end markers and the size, drops anything else, and keeps at most one picture per pot per `image_interval_s`. Pictures skip the outbox (only the newest is of use) and are stored as `gateways/{gateway_id}/nodes/{node_id}/camera/latest` (`ts`, `node_id`, `jpeg` bytes).
+There is no JSON schema: the gateway checks the JPEG start/end markers and the size, drops anything else, and keeps at most one picture per camera per `image_interval_s`. Pictures skip the outbox (only the newest is of use) and are stored as `gateways/{gateway_id}/cameras/{camera_id}`: `ts` and `jpeg` (bytes) written by the gateway, and `node_id`, the pot it watches, written by the dashboard (absent while it is not linked; one camera per pot).
 
 Sensor values (`readings`):
 
@@ -134,5 +134,6 @@ How it behaves:
 - **`node_id`** is `node-<12 hex digits of the MAC address>`.
 - **A gateway is the grouping unit.** One gateway is one greenhouse (a group of nodes, one plant, one pump and fan). A node does not know which gateway it belongs to: it belongs to whichever gateway's broker it publishes to, so moving a module means pointing it at another broker. `gateway_id` (`gw-<12 hex digits of the MAC address>`) identifies the group in URLs and in the cloud.
 - **De-duplication:** the gateway drops repeated messages (for example QoS 1 redelivery) by `(node_id, boot, seq)`. `boot` is a boot counter kept in NVS; `seq` increases by 1 per cycle and restarts at 0 after a boot. A repeat is answered with `ack` `duplicate`.
+- **A pot deleted on the dashboard:** the gateway publishes an empty retained `status` for that node, so the broker no longer repeats its last one. `safety` is left as it is.
 - **A node that dies silently:** `status` is retained and the node registers a Last Will (`{"node_id": …, "state": "offline"}`) when it connects, so the broker announces `offline` for it.
 - **Security (MQTT):** set ACLs so a node can publish and subscribe only under its own `smartflora/v1/<node_id>/#`.
